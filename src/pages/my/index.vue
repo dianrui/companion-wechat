@@ -1,53 +1,57 @@
 <script setup lang="ts">
-import type { MembershipCode } from '@/constants/membership'
-import { computed, ref } from 'vue'
-import { isVip, MembershipByCode } from '@/constants/membership'
+import type { MembershipCode } from "@/constants/membership";
+import { computed, ref } from "vue";
+import { isVip, MembershipByCode } from "@/constants/membership";
 
-const userStore = useUserStore()
-const code: MembershipCode = (userStore.userInfo?.membership?.product?.productCode || 'vip_free') as MembershipCode
-const vipInfo = MembershipByCode[code]
+const userStore = useUserStore();
+const code: MembershipCode = (userStore.userInfo?.membership?.product
+  ?.productCode || "vip_free") as MembershipCode;
+const vipInfo = MembershipByCode[code];
 definePage({
-  name: 'my',
-  layout: 'tabbar',
+  name: "my",
+  layout: "tabbar",
   style: {
-    navigationBarTitleText: '我的',
+    navigationBarTitleText: "我的",
   },
-})
-const router = useRouter()
+});
+const router = useRouter();
 
 // 根据性别显示头像（0=男性，1=女性）
 const avatarUrl = computed(() => {
-  const gender = userStore.userInfo?.gender
-  if (gender === '1') {
-    return 'https://bot-images.oss-cn-beijing.aliyuncs.com/avatar_female.png'
+  const gender = userStore.userInfo?.gender;
+  if (gender === "1") {
+    return "https://bot-images.oss-cn-beijing.aliyuncs.com/avatar_female.png";
   }
   // 默认使用男性头像（gender === 0 或未设置）
-  return 'https://bot-images.oss-cn-beijing.aliyuncs.com/avatar_male.png'
-})
+  return "https://bot-images.oss-cn-beijing.aliyuncs.com/avatar_male.png";
+});
 function toPersonal() {
-  router.push({ name: 'personal' })
+  router.push({ name: "personal" });
 }
 function toVip() {
-  router.push({ name: 'vip' })
+  router.push({ name: "vip" });
 }
 function toAbout() {
-  router.push({ name: 'about' })
+  router.push({ name: "about" });
 }
 function toMsg() {
-  router.push({ name: 'notice' })
+  router.push({ name: "notice" });
 }
 function toSetting() {
-  router.push({ name: 'setting' })
+  router.push({ name: "setting" });
 }
 function toFeedback() {
-  router.push({ name: 'feedback' })
+  router.push({ name: "feedback" });
 }
 </script>
 
 <template>
   <wd-navbar
-    custom-style="background-color: transparent !important; border-bottom: none !important;" :bordered="false"
-    placeholder safe-area-inset-top fixed
+    custom-style="background-color: transparent !important; border-bottom: none !important;"
+    :bordered="false"
+    placeholder
+    safe-area-inset-top
+    fixed
   >
     <template #title>
       <text style="color: #ffffff; font-size: 16px; font-weight: bold">
@@ -74,10 +78,19 @@ function toFeedback() {
     </view>
     <wd-gap />
     <text class="header-text">
-      {{ userStore.touristMode ? '游客' : (userStore?.userInfo?.nickname || `用户${userStore?.userInfo?.userId}`) }}
+      {{
+        userStore.touristMode
+          ? "游客"
+          : userStore?.userInfo?.nickname ||
+            `用户${userStore?.userInfo?.userId}`
+      }}
     </text>
     <wd-gap />
-    <view v-if="!userStore.touristMode" style="display: flex; align-items: center" @click="toVip">
+    <view
+      v-if="!userStore.touristMode"
+      style="display: flex; align-items: center"
+      @click="toVip"
+    >
       <image
         v-if="isVip(code)"
         src="@/static/icon-vip.png"
@@ -90,9 +103,13 @@ function toFeedback() {
     <wd-divider />
     <wd-card custom-style="background-color: #31436f;width:80%">
       <view class="cell-group">
-        <view class="cell-item" @click="toMsg">
+              
+        <view class="cell-item" @click="toMsg" v-if="!userStore.touristMode">
           <view class="cell-left">
-            <image class="cell-icon" src="@/static/icon-notification.png"  v-if="!userStore.touristMode"/>
+            <image
+              class="cell-icon"
+              src="@/static/icon-notification.png"
+            />
             <wd-text text="系统消息" custom-style="color:white" />
           </view>
           <image class="cell-arrow" src="@/static/icon-arrow-right.png" />
@@ -118,14 +135,22 @@ function toFeedback() {
           </view>
           <image class="cell-arrow" src="@/static/icon-arrow-right.png" />
         </view>
-        <view class="cell-item" @click="toPersonal" v-if="!userStore.touristMode">
+        <view
+          class="cell-item"
+          @click="toPersonal"
+          v-if="!userStore.touristMode"
+        >
           <view class="cell-left">
             <image class="cell-icon" src="@/static/icon-setting.png" />
             <wd-text text="个人信息" custom-style="color:white" />
           </view>
           <image class="cell-arrow" src="@/static/icon-arrow-right.png" />
         </view>
-        <view class="cell-item" @click="router.push({ name: 'login' ,params:{toLogin:'true'}})" v-if="userStore.touristMode">
+        <view
+          class="cell-item"
+          @click="router.push({ name: 'login', params: { toLogin: 'true' } })"
+          v-if="userStore.touristMode"
+        >
           <view class="cell-left">
             <image class="cell-icon" src="@/static/avatar-connected.png" />
             <wd-text text="立即登录" custom-style="color:white" />
@@ -141,7 +166,7 @@ function toFeedback() {
 .avatar-container {
   width: 100px;
   height: 100px;
-  background-image: url('@/static/avatar-default.png');
+  background-image: url("@/static/avatar-default.png");
   background-size: cover;
   background-position: center;
   border-radius: 50%;

@@ -30,7 +30,8 @@ router.beforeEach((to, from, next) => {
   }
 
   // 演示：对受保护页面的简单拦截
-  if (to.name === 'login' && from.params.toLogin !== 'true') {
+  console.log('toLogin',from.params?.toLogin)
+  if (to.name === 'login' && from.params?.toLogin !== 'true') {
     const { confirm: showConfirm } = useGlobalMessage()
     console.log('🛡️ 检测到访问受保护页面')
 
