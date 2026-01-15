@@ -1,0 +1,494 @@
+<script setup lang="ts">
+import type { BannersResponse } from "@/api/globals";
+import { createGlobalLoadingMiddleware } from "@/api/core/middleware";
+
+const userStore = useUserStore();
+
+const router = useRouter();
+const globalMessage = useGlobalMessage();
+const globalToast = useGlobalToast();
+definePage({
+  name: "home",
+  layout: "tabbar",
+  style: {
+    navigationBarTitleText: "首页",
+  },
+});
+// 响应式状态
+const { send: getBanners, data: bannersResponse } = useRequest(
+  () => Apis.miniAppNoticeController.getBanners({}),
+  {
+    immediate: false,
+    onSuccess(res: BannersResponse) {
+      console.log("banners", res);
+    },
+  },
+);
+const {
+  send,
+  data: myDevicesResponse,
+  loading,
+  onSuccess,
+} = useRequest(() => Apis.miniAppDeviceController.getMyDevices({}), {
+  immediate: false,
+  middleware: createGlobalLoadingMiddleware({
+    delay: 500,
+    loadingText: "正在获取设备...",
+  }),
+});
+
+onShow(() => {
+  console.log("onShow", "首页");
+  getBanners();
+
+  if (!userStore.touristMode) {
+    send();
+  }
+});
+function isOnline(lastOnlineAt?: string | number): boolean {
+  if (lastOnlineAt == null) return false;
+
+  const last = Number(lastOnlineAt);
+  if (Number.isNaN(last)) return false;
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  return nowSeconds - last <= 60;
+}
+
+const selectedDeviceIndex = ref(0);
+const selectedDevice = computed(() => {
+  const devices = myDevicesResponse.value?.devices || [];
+  return devices[selectedDeviceIndex.value] || null;
+});
+const unbinding = ref(false);
+
+onSuccess((res) => {
+  const devices = res.data.devices || [];
+  userStore.setMyDevices(devices);
+
+  if (devices.length === 0) {
+    selectedDeviceIndex.value = 0;
+    userStore.currentDevice = null;
+    return;
+  }
+
+  if (selectedDeviceIndex.value >= devices.length) {
+    selectedDeviceIndex.value = devices.length - 1;
+  }
+
+  const current = devices[selectedDeviceIndex.value];
+  if (current) {
+    userStore.setCurrentDevice(current);
+  }
+});
+
+const checked = computed(() => {
+  const device = selectedDevice.value;
+  return isOnline(device?.lastOnlineAt);
+});
+
+function navigateTo(name: string) {
+  router.push({
+    name,
+  });
+}
+function toDeviceTab() {
+  userStore.currentDevice = selectedDevice.value;
+  router.pushTab({ name: "device" });
+}
+
+async function handleUnbindSelectedDevice() {
+  if (userStore.touristMode) {
+    return;
+  }
+
+  const device = selectedDevice.value;
+  if (!device?.deviceSn) {
+    globalToast.error("暂无可解绑设备");
+    return;
+  }
+
+  const confirmed = await new Promise<boolean>((resolve) => {
+    globalMessage.confirm({
+      title: "解绑设备",
+      msg: "确定要解绑当前设备吗？",
+      confirmButtonText: "解绑",
+      cancelButtonText: "取消",
+      success: (res) => resolve(res.action === "confirm"),
+      fail: () => resolve(false),
+    });
+  });
+
+  if (!confirmed) {
+    return;
+  }
+
+  if (unbinding.value) {
+    return;
+  }
+
+  unbinding.value = true;
+  try {
+    await Apis.miniAppDeviceController.unbindDevice({
+      data: { deviceSn: device.deviceSn },
+    });
+    globalToast.success("解绑成功");
+    // 解绑成功后刷新“我的绑定设备”
+    try {
+      await send();
+    } catch {
+      globalToast.error("设备列表刷新失败，请下拉刷新或重新进入页面");
+    }
+  } catch (error: any) {
+    globalToast.error(error?.message || "解绑失败");
+  } finally {
+    unbinding.value = false;
+  }
+}
+
+const banners = computed(() =>
+  bannersResponse.value?.banners ? [...bannersResponse.value.banners] : [],
+);
+const swiperKey = ref(0);
+
+watch(
+  () => bannersResponse.value?.banners,
+  (val) => {
+    if (val?.length) swiperKey.value++;
+  },
+  { deep: true },
+);
+</script>
+
+<template>
+  <wd-navbar
+    custom-style="background-color: transparent !important; border-bottom: none !important;"
+    :bordered="false"
+    placeholder
+    safe-area-inset-top
+    fixed
+  >
+    <template #title>
+      <text style="color: #ffffff; font-size: 16px; font-weight: bold">
+        首页
+      </text>
+    </template>
+    <template #left>
+      <view class="header-left">
+        <image
+          src="@/static/icon-notification.png"
+          mode="aspectFit"
+          class="icon"
+          @click.stop="navigateTo('notice')"
+        />
+      </view>
+    </template>
+  </wd-navbar>
+  <!-- 页面内容 -->
+  <view class="content">
+    <wd-gap />
+    <!-- 原生 swiper -->
+    <view class="grad-card">
+      <swiper
+        class="my-swiper"
+        indicator-dots
+        autoplay
+        :key="swiperKey"
+        :interval="3000"
+        :duration="500"
+      >
+        <swiper-item v-for="item in banners" :key="Date.now()">
+          <image
+            :src="item.banner?.[0]"
+            mode="aspectFill"
+            class="swiper-image"
+          />
+        </swiper-item>
+      </swiper>
+    </view>
+
+    <wd-gap />
+    <wd-gap />
+    <view
+      style="width: 90%; display: flex; justify-content: flex-start; gap: 12px"
+    >
+      <image
+        v-for="(item, index) in myDevicesResponse?.devices || []"
+        :key="index"
+        :src="
+          index === selectedDeviceIndex
+            ? '/static/avatar-connected.png'
+            : '/static/avatar-unconnected.png'
+        "
+        mode="aspectFit"
+        style="width: 60px; height: 60px"
+        @click="selectedDeviceIndex = index"
+      />
+      <image
+        src="@/static/avatar-add.png"
+        mode="aspectFit"
+        style="width: 60px; height: 60px"
+        @click="navigateTo('bluetooth')"
+      />
+    </view>
+    <wd-gap />
+    <wd-gap />
+    <wd-card
+      v-if="
+        Array.isArray(myDevicesResponse?.devices) &&
+        myDevicesResponse?.devices?.length > 0
+      "
+      custom-style="background-color:#31436F;padding:12px;width:85%;"
+    >
+      <wd-gap />
+      <wd-row custom-style="width:100%;">
+        <wd-col :span="6">
+          <image
+            src="@/static/doll-name.png"
+            mode="aspectFit"
+            style="width: 50px; height: 50px"
+          />
+        </wd-col>
+        <wd-col :span="18">
+          <view
+            style="
+              display: flex;
+              justify-content: center;
+              flex-direction: column;
+              gap: 12rpx;
+            "
+          >
+            <view
+              style="
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12rpx;
+              "
+            >
+              <wd-text
+                :text="
+                  selectedDevice?.ptsRoleNameAlias ||
+                  selectedDevice?.ptsRoleName ||
+                  '默认'
+                "
+                size="large"
+                custom-style="color:white"
+              />
+              <wd-button
+                v-if="!userStore.touristMode"
+                size="small"
+                custom-style="padding: 0 18rpx; height: 48rpx; line-height: 48rpx;"
+                type="danger"
+                plain
+                :loading="unbinding"
+                :disabled="unbinding || !selectedDevice?.deviceSn"
+                @click.stop="handleUnbindSelectedDevice"
+              >
+                解绑
+              </wd-button>
+            </view>
+            <wd-text
+              :text="selectedDevice?.modelName"
+              custom-style="color:white"
+            />
+          </view>
+        </wd-col>
+      </wd-row>
+      <wd-gap />
+      <wd-gap />
+      <wd-row>
+        <wd-col :span="6">
+          <image
+            src="@/static/doll-connect.png"
+            mode="aspectFit"
+            style="width: 50px; height: 50px"
+          />
+        </wd-col>
+        <wd-col :span="6">
+          <view
+            style="
+              display: flex;
+              justify-content: flex-start;
+              flex-direction: column;
+              gap: 12rpx;
+            "
+          >
+            <wd-text text="在线状态" size="small" custom-style="color:white" />
+            <wd-switch v-model="checked" size="large" />
+          </view>
+        </wd-col>
+        <wd-col :span="6">
+          <image
+            src="@/static/doll-volume.png"
+            mode="aspectFit"
+            style="width: 50px; height: 50px"
+          />
+        </wd-col>
+        <wd-col :span="6">
+          <view
+            style="
+              display: flex;
+              justify-content: flex-start;
+              flex-direction: column;
+            "
+          >
+            <wd-text text="当前音量" size="small" custom-style="color:white" />
+            <text style="color: white; font-size: 26px">
+              {{ selectedDevice?.deviceInfo?.volume?.percent || 0 }}%
+            </text>
+          </view>
+        </wd-col>
+      </wd-row>
+      <wd-gap />
+      <wd-gap />
+      <wd-row>
+        <wd-col :span="6">
+          <image
+            src="@/static/doll-voice.png"
+            mode="aspectFit"
+            style="width: 50px; height: 50px"
+          />
+        </wd-col>
+        <wd-col :span="6">
+          <view
+            style="
+              display: flex;
+              justify-content: flex-start;
+              flex-direction: column;
+            "
+          >
+            <wd-text text="音色" custom-style="color:white" />
+            <wd-text
+              :text="selectedDevice?.ptsRoleName || '默认'"
+              custom-style="color:white;font-size:26px"
+            />
+          </view>
+        </wd-col>
+        <wd-col :span="6">
+          <image
+            src="@/static/doll-battery.png"
+            mode="aspectFit"
+            style="width: 50px; height: 50px"
+          />
+        </wd-col>
+        <wd-col :span="6">
+          <view
+            style="
+              display: flex;
+              justify-content: flex-start;
+              flex-direction: column;
+            "
+          >
+            <wd-text text="剩余电量" size="small" custom-style="color:white" />
+            <text style="color: white; font-size: 26px">
+              {{ selectedDevice?.deviceInfo?.battery?.percent || 0 }}%
+            </text>
+          </view>
+        </wd-col>
+      </wd-row>
+      <wd-gap />
+    </wd-card>
+    <wd-card
+      v-else
+      custom-style="background-color:#31436F;padding:12px;width:90%;padding:120rpx 0"
+    >
+      <view
+        style="
+          display: flex;
+          align-items: center;
+          width: 100%;
+          justify-content: center;
+          height: 100%;
+        "
+      >
+        <wd-text
+          text="暂无设备,请点击添加设备"
+          size="large"
+          type="warning"
+          @click="navigateTo('bluetooth')"
+        />
+      </view>
+    </wd-card>
+  </view>
+</template>
+
+<style scoped>
+.my-swiper {
+  width: 100%;
+  height: 180px; /* 高度可调 */
+}
+.grad-card {
+  width: 90%;
+  padding: 2px;
+  border-radius: 12px; /* 圆角 */
+  overflow: hidden; /* 保证子元素不超出圆角 */
+  /* 线性渐变：90deg = 从左到右 */
+  background: linear-gradient(0deg, #8048ff 0%, #ff9ab1 100%);
+  /* 兼容前缀（防止某些古老环境丢失） */
+  background: -webkit-linear-gradient(0deg, #8048ff 0%, #ff9ab1 100%);
+}
+.swiper-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover; /* H5 填充 */
+  border-radius: 12px;
+}
+.page-bg {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+}
+.content {
+  width: 100%;
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  align-items: center; /* ⬅︎ 水平居中关键 */
+}
+.bg-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+
+/* 导航栏容器 */
+.header-wrapper {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  height: 44px; /* 可根据导航栏高度调整 */
+}
+
+/* 左侧图标靠左 */
+.header-left {
+  display: flex;
+  position: absolute;
+  left: 16px;
+  align-items: center;
+}
+
+.icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 14px;
+}
+
+/* 中间文字水平居中 */
+.header-center {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.header-text {
+  color: white;
+  font-size: 16px;
+  font-weight: bold;
+}
+</style>

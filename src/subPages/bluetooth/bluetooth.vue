@@ -1,0 +1,770 @@
+<script setup lang="ts">
+import { useBleStore } from '@/store/useBleStore'
+
+definePage({
+  name: 'bluetooth',
+  layout: 'default',
+})
+const globalLoading = useGlobalLoading()
+const globalToast = useGlobalToast()
+const globalMessage = useGlobalMessage()
+const router = useRouter()
+
+const bleStore = useBleStore()
+const userStore = useUserStore()
+// 进入页面立即清空上一次扫描结果，避免未扫描完成前展示历史列表
+bleStore.clearScanResults()
+
+class FlowCancelled extends Error {
+  constructor() {
+    super('FLOW_CANCELLED')
+    this.name = 'FlowCancelled'
+  }
+}
+
+const busy = ref(false)
+const busyDeviceId = ref<string | null>(null)
+const busyAction = ref<'wifi' | 'bind' | null>(null)
+const wifiScanning = ref(false)
+const wifiScanError = ref<string | null>(null)
+
+function isBusyFor(deviceId: string, action?: 'wifi' | 'bind') {
+  if (!busy.value)
+    return false
+  if (busyDeviceId.value !== deviceId)
+    return false
+  if (!action)
+    return true
+  return busyAction.value === action
+}
+
+/** 绑定设备列表 */
+const boundDevices = ref<Array<{
+  deviceSn: string
+  bluetoothMac?: string
+}>>([])
+
+function normalizeMac(mac: string) {
+  return mac.toLowerCase().replace(/[:\\-]/g, '')
+}
+
+/**
+ * Device may return SSID as an escaped UTF-8 byte string like "\\xE7\\x9D\\xBF".
+ * Only decode for UI display; always pass the original SSID back to the SDK.
+ */
+function decodeSsidForDisplay(ssid: string | null | undefined) {
+  if (!ssid)
+    return ''
+
+  // Fast path: only attempt decode if it looks like it contains "\xNN".
+  if (!/\\x[0-9a-fA-F]{2}/.test(ssid))
+    return ssid
+
+  // If the string already contains non-ASCII chars, it's likely already decoded.
+  for (let i = 0; i < ssid.length; i++) {
+    if (ssid.charCodeAt(i) > 0x7F)
+      return ssid
+  }
+
+  const bytes: number[] = []
+  for (let i = 0; i < ssid.length;) {
+    if (ssid[i] === '\\' && ssid[i + 1] === 'x' && i + 3 < ssid.length) {
+      const hex = ssid.slice(i + 2, i + 4)
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        bytes.push(Number.parseInt(hex, 16))
+        i += 4
+        continue
+      }
+    }
+
+    // Preserve normal ASCII characters as bytes so mixed SSIDs still render correctly.
+    bytes.push(ssid.charCodeAt(i) & 0x7F)
+    i += 1
+  }
+
+  try {
+    // TextDecoder exists in modern runtimes (including recent WeChat base library).
+    // Keep a fallback for older environments.
+    // @ts-expect-error - TextDecoder may not exist depending on runtime.
+    if (typeof TextDecoder !== 'undefined') {
+      // @ts-expect-error - runtime global.
+      return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes))
+    }
+  }
+  catch {}
+
+  try {
+    // Percent-decode bytes as UTF-8 without relying on legacy globals like `escape`.
+    let pct = ''
+    for (const b of bytes)
+      pct += `%${b.toString(16).padStart(2, '0')}`
+    return decodeURIComponent(pct)
+  }
+  catch {
+    return ssid
+  }
+}
+
+async function loadBoundDevices() {
+  try {
+    const res = await Apis.miniAppDeviceController.getMyDevices({})
+    if (!res.devices) {
+      boundDevices.value = []
+      return
+    }
+
+    boundDevices.value = res.devices.map((device) => {
+      let bluetoothMac: string | undefined
+      if (device.deviceInfo?.bluetooth?.mac) {
+        bluetoothMac = device.deviceInfo.bluetooth.mac as string
+      }
+      return {
+        deviceSn: device.deviceSn,
+        bluetoothMac,
+      }
+    })
+  }
+  catch (error: any) {
+    console.error('获取绑定设备失败:', error)
+  }
+}
+
+/** 合并设备列表和连接状态、绑定状态 */
+const deviceList = computed(() => {
+  return bleStore.devices.map((device) => {
+    // 检查设备是否已绑定（通过蓝牙MAC地址匹配）
+    let isBound = false
+    let boundDeviceSn = ''
+
+    const boundDevice = boundDevices.value.find((bd) => {
+      // 如果后端返回了蓝牙MAC，通过MAC匹配
+      if (bd.bluetoothMac) {
+        return normalizeMac(bd.bluetoothMac) === normalizeMac(device.deviceId)
+      }
+      // 否则通过 deviceSn 匹配 deviceId
+      return bd.deviceSn === device.deviceId
+    })
+
+    if (boundDevice) {
+      isBound = true
+      boundDeviceSn = boundDevice.deviceSn
+    }
+
+    return {
+      ...device,
+      connected: bleStore.connected && bleStore.connectedDevice?.deviceId === device.deviceId,
+      bound: isBound,
+      deviceSn: boundDeviceSn, // 添加 deviceSn 字段
+    }
+  })
+})
+
+/** 检查是否允许返回 */
+/** 返回按钮 */
+function handleClickLeft() {
+  uni.navigateBack()
+}
+
+onMounted(async () => {
+  // 先获取绑定设备列表
+  await loadBoundDevices()
+
+  // 然后扫描蓝牙设备
+  globalLoading.loading('蓝牙搜索中...')
+  try {
+    await bleStore.scan()
+    globalLoading.close()
+
+    console.log('扫描到的蓝牙设备:', bleStore.devices)
+
+    if (bleStore.devices.length === 0) {
+      globalToast.error('未搜索到蓝牙设备，请确保设备已开启蓝牙并靠近手机')
+    }
+    else {
+      globalToast.success(`搜索到 ${bleStore.devices.length} 个设备`)
+    }
+  }
+  catch (error: any) {
+    globalLoading.close()
+    globalToast.error(error?.errMsg || '蓝牙搜索失败，请重试')
+  }
+})
+// watch(
+//   () => bleStore.connected,
+//   (val) => {
+//     if (val) {
+//       bleStore.scanWifi()
+//     }
+//   },
+// )
+/** 跳转搜索页面 */
+function toSearch() {
+  router.push({ name: 'zy-Bluetooth' })
+}
+
+const showWifiPopup = ref(false)
+const wifiPickState = ref<{
+  resolve: (ssid: string) => void
+  reject: (e: any) => void
+} | null>(null)
+
+function handleWifiCancel() {
+  if (wifiPickState.value) {
+    wifiPickState.value.reject(new FlowCancelled())
+    wifiPickState.value = null
+  }
+  showWifiPopup.value = false
+}
+
+function handleWifiSelectSsid(ssid: string) {
+  if (wifiPickState.value) {
+    wifiPickState.value.resolve(ssid)
+    wifiPickState.value = null
+  }
+  showWifiPopup.value = false
+}
+
+function pickWifiSsid(): Promise<string> {
+  showWifiPopup.value = true
+  return new Promise<string>((resolve, reject) => {
+    wifiPickState.value = { resolve, reject }
+  })
+}
+
+async function promptWifiPassword(ssid: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    globalMessage.prompt({
+      title: '输入WiFi密码',
+      msg: decodeSsidForDisplay(ssid),
+      inputValue: '',
+      inputPlaceholder: '请输入密码',
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      success: (res) => {
+        if (res.action === 'confirm') {
+          resolve(res.value || '')
+        }
+        else {
+          reject(new FlowCancelled())
+        }
+      },
+      fail: () => reject(new FlowCancelled()),
+    })
+  })
+}
+
+async function ensureBleConnected(device: { deviceId: string, name?: string }) {
+  if (bleStore.connected && bleStore.connectedDevice?.deviceId !== device.deviceId) {
+    try {
+      await bleStore.disconnect()
+    }
+    catch {}
+  }
+
+  globalLoading.loading('连接中...')
+  await bleStore.connect(device)
+  globalLoading.close()
+}
+
+type ToastType = 'success' | 'error' | 'info' | 'warning'
+type ToastItem = {
+  type: ToastType
+  msg: string
+  durationMs?: number
+}
+
+function getToastDurationMs(item: ToastItem) {
+  if (typeof item.durationMs === 'number')
+    return item.durationMs
+  return item.type === 'success' ? 1500 : 2000
+}
+
+async function showToastsSequentially(items: ToastItem[]) {
+  for (const item of items) {
+    const duration = getToastDurationMs(item)
+    globalToast[item.type]({ msg: item.msg, duration })
+    await new Promise(resolve => setTimeout(resolve, duration + 150))
+  }
+}
+
+async function runWithBleSession(
+  device: { deviceId: string, name?: string },
+  action: 'wifi' | 'bind',
+  task: (pushToast: (item: ToastItem) => void) => Promise<void>,
+) {
+  if (busy.value) {
+    return
+  }
+
+  const toastItems: ToastItem[] = []
+  const pushToast = (item: ToastItem) => toastItems.push(item)
+
+  busy.value = true
+  busyDeviceId.value = device.deviceId
+  busyAction.value = action
+
+  try {
+    await ensureBleConnected(device)
+    await task(pushToast)
+  }
+  catch (e: any) {
+    if (e instanceof FlowCancelled) {
+      return
+    }
+    pushToast({ type: 'error', msg: e?.message || '操作失败，请重试' })
+  }
+  finally {
+    showWifiPopup.value = false
+    wifiPickState.value = null
+    wifiScanning.value = false
+    wifiScanError.value = null
+
+    try {
+      await bleStore.disconnect()
+    }
+    catch {}
+
+    await showToastsSequentially([
+      ...toastItems,
+      { type: 'success', msg: '蓝牙已断开', durationMs: 1500 },
+    ])
+
+    busy.value = false
+    busyDeviceId.value = null
+    busyAction.value = null
+    globalLoading.close()
+  }
+}
+
+/** 绑定设备 */
+async function bindDevice(deviceId: string) {
+  // 检查是否已连接
+  if (!bleStore.connected || bleStore.connectedDevice?.deviceId !== deviceId) {
+    throw new Error('请先连接该设备')
+  }
+
+  try {
+    globalLoading.loading('获取设备序列号...')
+    // 从蓝牙SDK获取设备序列号
+    const { sn } = await bleStore.client.getSn()
+
+    globalLoading.loading('绑定中...')
+    await Apis.miniAppDeviceController.bindDevice({
+      data: { deviceSn: sn },
+    })
+
+    // 绑定成功后立即更新本地状态，驱动按钮切换
+    const existed = boundDevices.value.find(bd => bd.deviceSn === sn)
+    if (existed) {
+      existed.bluetoothMac = deviceId
+    }
+    else {
+      boundDevices.value.push({
+        deviceSn: sn,
+        bluetoothMac: deviceId,
+      })
+    }
+  }
+  catch (error: any) {
+    throw error
+  }
+  finally {
+    globalLoading.close()
+  }
+}
+
+async function handleClickBind(item: any) {
+  await runWithBleSession(
+    { deviceId: item.deviceId, name: item.name },
+    'bind',
+    async (pushToast) => {
+      try {
+        await bindDevice(item.deviceId)
+        pushToast({ type: 'success', msg: '绑定成功' })
+      }
+      catch (e: any) {
+        pushToast({ type: 'error', msg: e?.message || '绑定失败' })
+      }
+    },
+  )
+}
+
+async function handleClickConnectNetwork(item: any) {
+  await runWithBleSession(
+    { deviceId: item.deviceId, name: item.name },
+    'wifi',
+    async (pushToast) => {
+      // 先打开 Wi-Fi 弹窗（提供取消），再扫描并填充列表
+      const ssidPromise = pickWifiSsid()
+      wifiScanning.value = true
+      wifiScanError.value = null
+      try {
+        await bleStore.scanWifi()
+      }
+      catch (e: any) {
+        wifiScanError.value = e?.message || '扫描WiFi失败'
+      }
+      finally {
+        wifiScanning.value = false
+      }
+
+      if (wifiScanError.value) {
+        handleWifiCancel()
+        await ssidPromise.catch(() => {})
+        pushToast({ type: 'error', msg: wifiScanError.value })
+        return
+      }
+
+      if (bleStore.wifiList.length === 0) {
+        handleWifiCancel()
+        await ssidPromise.catch(() => {})
+        pushToast({ type: 'error', msg: '暂无可连接WiFi' })
+        return
+      }
+
+      const ssid = await ssidPromise
+      const password = await promptWifiPassword(ssid)
+      if (!password)
+        throw new FlowCancelled()
+
+      let provisionError: any = null
+      try {
+        globalLoading.loading('设备联网中...')
+        await bleStore.provisionWifi(ssid, password)
+      }
+      catch (e: any) {
+        provisionError = e
+      }
+      finally {
+        globalLoading.close()
+      }
+
+      let networkConnected = false
+      try {
+        globalLoading.loading('检测网络中...')
+        const { connected } = await bleStore.refreshNetworkStatus()
+        networkConnected = connected
+      }
+      catch {}
+      finally {
+        globalLoading.close()
+      }
+
+      if (networkConnected) {
+        pushToast({ type: 'success', msg: '联网成功' })
+      }
+      else if (provisionError) {
+        pushToast({ type: 'error', msg: provisionError?.message || '配网失败' })
+      }
+      else {
+        pushToast({ type: 'error', msg: '设备未联网' })
+      }
+
+      userStore.fetchUserInfo()
+      await loadBoundDevices()
+      const isBound = boundDevices.value.some((bd) => {
+        if (bd.bluetoothMac) {
+          return normalizeMac(bd.bluetoothMac) === normalizeMac(item.deviceId)
+        }
+        return bd.deviceSn === item.deviceId
+      })
+      if (!isBound) {
+        const shouldBind = await new Promise<boolean>((resolve) => {
+          globalMessage.confirm({
+            title: '绑定设备',
+            msg: '设备未绑定，是否立即绑定？',
+            confirmButtonText: '是',
+            cancelButtonText: '否',
+            success: res => resolve(res.action === 'confirm'),
+            fail: () => resolve(false),
+          })
+        })
+        if (shouldBind) {
+          try {
+            await bindDevice(item.deviceId)
+            pushToast({ type: 'success', msg: '绑定成功' })
+          }
+          catch (e: any) {
+            pushToast({ type: 'error', msg: e?.message || '绑定失败' })
+          }
+        }
+      }
+    },
+  )
+}
+</script>
+
+<template>
+  <wd-navbar
+    custom-style="background-color: transparent !important; border-bottom: none !important;"
+
+    :bordered="false"
+    placeholder safe-area-inset-top left-arrow fixed
+    @click-left="handleClickLeft"
+  >
+    <template #title>
+      <text style="color: #ffffff; font-size: 16px; font-weight: bold">
+        蓝牙
+      </text>
+    </template>
+    <template #left>
+      <image
+        style="width: 7px; height: 14px"
+        src="@/static/icon-arrow-left.png"
+        mode="aspectFill"
+      />
+    </template>
+  </wd-navbar>
+  <!-- 页面内容 -->
+  <view class="content">
+    <wd-gap />
+    <image
+      src="@/static/icon-bluetooth.png"
+      mode="widthFix"
+      style="width: 130rpx; height: 146rpx"
+      @tap="toSearch"
+    />
+    <wd-gap />
+  <wd-text
+      v-if="bleStore.scanning || bleStore.devices.length === 0"
+      text="蓝牙搜索中..."
+      size="large"
+      custom-style="color:#fff"
+    />
+
+    <wd-text
+      v-else
+      text="请选择设备"
+      size="large"
+      custom-style="color:#fff"
+    />
+    <wd-gap />
+
+    <!-- 定位提示 -->
+    <view style="width: 90%; text-align: center; margin-bottom: 20rpx;display: flex;flex-direction: column;align-items: center;justify-content: center;">
+      <text style="color: rgba(255, 255, 255, 0.6); font-size: 24rpx;">
+        提示：需要开启手机定位才能扫描到蓝牙设备
+      </text>
+      <text style="color: rgba(255, 255, 255, 0.6); font-size: 24rpx;">
+        如持续无法连接，请退出当前页面，手动关闭手机设备蓝牙后重新打开再进入页面进行蓝牙扫描
+      </text>
+    </view>
+
+    <view v-if="bleStore.devices.length > 0" class="container">
+      <view style="width: 90%">
+        <wd-text text="  可用设备" custom-style="color:#fff" />
+      </view>
+      <wd-gap />
+
+      <!-- 每个设备一个独立卡片 -->
+      <view
+        v-for="item in deviceList"
+        :key="item.deviceId"
+        class="gradient-border"
+      >
+        <view style="width: 100%; height: 100%; background-color: #2c3d68; border-radius: 12rpx">
+          <view
+            style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: #ffffff;
+            padding: 24rpx;
+            "
+          >
+            <view class="device-name-container">
+              <text class="device-name">
+                {{ item.name || '未知设备' }}
+              </text>
+              <text v-if="item.bound && item.deviceSn" class="device-sn">
+                {{ item.deviceSn }}
+              </text>
+            </view>
+
+            <view style="display: flex; align-items: center">
+              <text
+                style="font-size: 24rpx"
+                :style="{ color: item.connected ? '#7CFF7C' : '#657db3' }"
+              >
+                {{ item.connected ? '已连接' : '未连接' }}
+              </text>
+              <app-icon v-if="item.connected" :name="bleStore.hasNetwork ? 'i-carbon:wifi' : 'i-carbon:wifi-off'" :color="bleStore.hasNetwork ? '#09e73e' : '#e73b09'" />
+              <image
+                style="width: 23rpx; height: 23rpx; margin-left: 4rpx"
+                src="@/static/icon-bluetooth-status.png"
+              />
+            </view>
+          </view>
+
+          <view class="divider" />
+          <view class="button-container">
+            <wd-button
+              custom-class="flex-button"
+              size="small"
+              :loading="isBusyFor(item.deviceId, 'wifi')"
+              :disabled="busy"
+              @click.stop="handleClickConnectNetwork(item)"
+            >
+              连接网络
+            </wd-button>
+            <wd-button
+              custom-class="flex-button"
+              size="small"
+              :loading="isBusyFor(item.deviceId, 'bind')"
+              :disabled="busy || item.bound"
+              @click.stop="handleClickBind(item)"
+            >
+              {{ item.bound ? '已绑定' : '绑定设备' }}
+            </wd-button>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+  <wd-popup v-model="showWifiPopup" :close-on-click-modal="false" @close="handleWifiCancel">
+    <view style="padding: 24rpx; width: 650rpx;">
+      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx;">
+        选择 Wi-Fi
+      </view>
+      <scroll-view scroll-y style="max-height: 700rpx;">
+        <view v-if="wifiScanning" style="padding: 20rpx 0;">
+          <text style="font-size: 28rpx; color: rgba(0,0,0,0.6);">扫描 Wi‑Fi 中...</text>
+        </view>
+        <view v-else-if="wifiScanError" style="padding: 20rpx 0;">
+          <text style="font-size: 28rpx; color: rgba(0,0,0,0.6);">{{ wifiScanError }}</text>
+        </view>
+        <view v-else-if="bleStore.wifiList.length === 0" style="padding: 20rpx 0;">
+          <text style="font-size: 28rpx; color: rgba(0,0,0,0.6);">暂无可连接 Wi‑Fi</text>
+        </view>
+        <template v-else>
+          <view
+            v-for="(net, idx) in bleStore.wifiList"
+            :key="idx"
+            style="padding: 20rpx 0; border-bottom: 1px solid rgba(0,0,0,0.06);"
+            @click="handleWifiSelectSsid(net.ssid)"
+          >
+            <text style="font-size: 28rpx;">{{ decodeSsidForDisplay(net.ssid) }}</text>
+          </view>
+        </template>
+      </scroll-view>
+      <view style="margin-top: 20rpx;">
+        <wd-button block type="info" @click="handleWifiCancel">
+          取消
+        </wd-button>
+      </view>
+    </view>
+  </wd-popup>
+</template>
+
+<style>
+.container {
+  width: 100%;
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  align-items: center; /* ⬅︎ 水平居中关键 */
+}
+.title {
+  font-size: 36rpx;
+  font-weight: bold;
+  margin-bottom: 20rpx;
+}
+.btns button {
+  margin: 10rpx 10rpx 10rpx 0;
+}
+.gradient-border {
+  background-image: linear-gradient(90deg, #8048ff 0%, #ff9ab1 100%);
+  width: 90%;
+  justify-content: center;
+  align-items: center;
+  display: flex;
+  padding: 2rpx;
+  border-radius: 12rpx;
+  overflow: hidden;
+  margin-bottom: 24rpx; /* 卡片之间的间距 */
+}
+.gradient-border:last-child {
+  margin-bottom: 0; /* 最后一个卡片不需要底部间距 */
+}
+.device-item {
+  padding: 15rpx;
+  border: 1rpx solid #ccc;
+  border-radius: 10rpx;
+  margin-bottom: 10rpx;
+}
+.name {
+  font-weight: bold;
+}
+.device-name-container {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.device-name {
+  font-size: 36rpx;
+  color: #ffffff;
+  font-weight: 500;
+}
+.device-sn {
+  font-size: 18rpx;
+  color: rgba(255, 255, 255, 0.7);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 400rpx;
+}
+.subtitle {
+  margin-top: 30rpx;
+  font-size: 28rpx;
+  font-weight: 500;
+}
+.wifi-section {
+  margin-top: 20rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 15rpx;
+}
+.divider {
+  height: 1px;
+  background-color: rgba(255, 255, 255, 0.2); /* 透明白色线 */
+  margin: 0 24rpx; /* 左右保持对齐 */
+}
+.button-container {
+  display: flex;
+  align-items: center;
+  color: #ffffff;
+  padding: 24rpx;
+  gap: 24rpx; /* 与左右padding一致 */
+  border-radius: 12rpx;
+}
+.button-container :deep(.flex-button) {
+  flex: 1;
+  min-width: 0;
+}
+input {
+  border: 1rpx solid #ccc;
+  border-radius: 8rpx;
+  padding: 8rpx;
+}
+
+.page-bg {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+}
+.content {
+  width: 100%;
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  align-items: center; /* ⬅︎ 水平居中关键 */
+}
+.bg-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+</style>

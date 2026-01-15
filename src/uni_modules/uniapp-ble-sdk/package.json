@@ -1,0 +1,19 @@
+{
+  "name": "bt24-ble-sdk",
+  "version": "1.0.0",
+  "description": "BT24 蓝牙 SDK for uniapp（完整帧协议支持）",
+  "main": "index.ts",
+  "types": "index.ts",
+  "keywords": [
+    "uniapp",
+    "bluetooth",
+    "ble",
+    "bt24",
+    "panbot"
+  ],
+  "author": "",
+  "license": "MIT",
+  "engines": {
+    "node": ">=14.0.0"
+  }
+}
