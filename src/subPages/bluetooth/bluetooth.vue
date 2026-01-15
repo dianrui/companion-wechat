@@ -761,11 +761,22 @@ async function handleClickAdjustVolume(item: any) {
 	        @changing="handleVolumeSliderChanging"
 	        @change="handleVolumeSliderChanging"
 	      />
-	      <view style="margin-top: 20rpx; display: flex; gap: 16rpx;">
-	        <wd-button block type="info" @click="handleVolumeCancel">
+	      <!-- Keep action buttons consistent with GlobalMessage (wd-message-box) visual style -->
+	      <view class="wd-message-box__actions wd-message-box__flex">
+	        <wd-button
+	          block
+	          type="info"
+	          custom-class="wd-message-box__actions-btn"
+	          @click="handleVolumeCancel"
+	        >
 	          取消
 	        </wd-button>
-	        <wd-button block type="primary" @click="handleVolumeConfirm">
+	        <wd-button
+	          block
+	          type="primary"
+	          custom-class="wd-message-box__actions-btn"
+	          @click="handleVolumeConfirm"
+	        >
 	          确定
 	        </wd-button>
 	      </view>
