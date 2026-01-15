@@ -1,51 +1,52 @@
 <script setup lang="ts">
-import { useBleStore } from '@/store/useBleStore'
+import { useBleStore } from "@/store/useBleStore";
+import { useMessage } from "wot-design-uni";
 
 definePage({
-  name: 'bluetooth',
-  layout: 'default',
-})
-const globalLoading = useGlobalLoading()
-const globalToast = useGlobalToast()
-const globalMessage = useGlobalMessage()
-const router = useRouter()
-
-const bleStore = useBleStore()
-const userStore = useUserStore()
+  name: "bluetooth",
+  layout: "default",
+});
+const globalLoading = useGlobalLoading();
+const globalToast = useGlobalToast();
+const globalMessage = useGlobalMessage();
+const router = useRouter();
+const rate = ref<number>(1);
+const message = useMessage("wd-message-box-slot");
+const bleStore = useBleStore();
+const userStore = useUserStore();
 // 进入页面立即清空上一次扫描结果，避免未扫描完成前展示历史列表
-bleStore.clearScanResults()
+bleStore.clearScanResults();
 
 class FlowCancelled extends Error {
   constructor() {
-    super('FLOW_CANCELLED')
-    this.name = 'FlowCancelled'
+    super("FLOW_CANCELLED");
+    this.name = "FlowCancelled";
   }
 }
 
-const busy = ref(false)
-const busyDeviceId = ref<string | null>(null)
-const busyAction = ref<'wifi' | 'bind' | 'volume' | null>(null)
-const wifiScanning = ref(false)
-const wifiScanError = ref<string | null>(null)
+const busy = ref(false);
+const busyDeviceId = ref<string | null>(null);
+const busyAction = ref<"wifi" | "bind" | "volume" | null>(null);
+const wifiScanning = ref(false);
+const wifiScanError = ref<string | null>(null);
 
-function isBusyFor(deviceId: string, action?: 'wifi' | 'bind' | 'volume') {
-  if (!busy.value)
-    return false
-  if (busyDeviceId.value !== deviceId)
-    return false
-  if (!action)
-    return true
-  return busyAction.value === action
+function isBusyFor(deviceId: string, action?: "wifi" | "bind" | "volume") {
+  if (!busy.value) return false;
+  if (busyDeviceId.value !== deviceId) return false;
+  if (!action) return true;
+  return busyAction.value === action;
 }
 
 /** 绑定设备列表 */
-const boundDevices = ref<Array<{
-  deviceSn: string
-  bluetoothMac?: string
-}>>([])
+const boundDevices = ref<
+  Array<{
+    deviceSn: string;
+    bluetoothMac?: string;
+  }>
+>([]);
 
 function normalizeMac(mac: string) {
-  return mac.toLowerCase().replace(/[:\\-]/g, '')
+  return mac.toLowerCase().replace(/[:\\-]/g, "");
 }
 
 /**
@@ -53,79 +54,74 @@ function normalizeMac(mac: string) {
  * Only decode for UI display; always pass the original SSID back to the SDK.
  */
 function decodeSsidForDisplay(ssid: string | null | undefined) {
-  if (!ssid)
-    return ''
+  if (!ssid) return "";
 
   // Fast path: only attempt decode if it looks like it contains "\xNN".
-  if (!/\\x[0-9a-fA-F]{2}/.test(ssid))
-    return ssid
+  if (!/\\x[0-9a-fA-F]{2}/.test(ssid)) return ssid;
 
   // If the string already contains non-ASCII chars, it's likely already decoded.
   for (let i = 0; i < ssid.length; i++) {
-    if (ssid.charCodeAt(i) > 0x7F)
-      return ssid
+    if (ssid.charCodeAt(i) > 0x7f) return ssid;
   }
 
-  const bytes: number[] = []
-  for (let i = 0; i < ssid.length;) {
-    if (ssid[i] === '\\' && ssid[i + 1] === 'x' && i + 3 < ssid.length) {
-      const hex = ssid.slice(i + 2, i + 4)
+  const bytes: number[] = [];
+  for (let i = 0; i < ssid.length; ) {
+    if (ssid[i] === "\\" && ssid[i + 1] === "x" && i + 3 < ssid.length) {
+      const hex = ssid.slice(i + 2, i + 4);
       if (/^[0-9a-fA-F]{2}$/.test(hex)) {
-        bytes.push(Number.parseInt(hex, 16))
-        i += 4
-        continue
+        bytes.push(Number.parseInt(hex, 16));
+        i += 4;
+        continue;
       }
     }
 
     // Preserve normal ASCII characters as bytes so mixed SSIDs still render correctly.
-    bytes.push(ssid.charCodeAt(i) & 0x7F)
-    i += 1
+    bytes.push(ssid.charCodeAt(i) & 0x7f);
+    i += 1;
   }
 
   try {
     // TextDecoder exists in modern runtimes (including recent WeChat base library).
     // Keep a fallback for older environments.
     // @ts-expect-error - TextDecoder may not exist depending on runtime.
-    if (typeof TextDecoder !== 'undefined') {
+    if (typeof TextDecoder !== "undefined") {
       // @ts-expect-error - runtime global.
-      return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes))
+      return new TextDecoder("utf-8", { fatal: false }).decode(
+        new Uint8Array(bytes),
+      );
     }
-  }
-  catch {}
+  } catch {}
 
   try {
     // Percent-decode bytes as UTF-8 without relying on legacy globals like `escape`.
-    let pct = ''
-    for (const b of bytes)
-      pct += `%${b.toString(16).padStart(2, '0')}`
-    return decodeURIComponent(pct)
-  }
-  catch {
-    return ssid
+    let pct = "";
+    for (const b of bytes) pct += `%${b.toString(16).padStart(2, "0")}`;
+    return decodeURIComponent(pct);
+  } catch {
+    return ssid;
   }
 }
 
 async function loadBoundDevices() {
   try {
-    const res = await Apis.miniAppDeviceController.getMyDevices({})
+    const res = await Apis.miniAppDeviceController.getMyDevices({});
     if (!res.devices) {
-      boundDevices.value = []
-      return
+      boundDevices.value = [];
+      return;
     }
 
     boundDevices.value = res.devices.map((device) => {
-      let bluetoothMac: string | undefined
+      let bluetoothMac: string | undefined;
       if (device.deviceInfo?.bluetooth?.mac) {
-        bluetoothMac = device.deviceInfo.bluetooth.mac as string
+        bluetoothMac = device.deviceInfo.bluetooth.mac as string;
       }
       return {
         deviceSn: device.deviceSn,
         bluetoothMac,
-      }
-    })
-  }
-  catch (error: any) {
-    console.error('获取绑定设备失败:', error)
+      };
+    });
+  } catch (error: any) {
+    console.error("获取绑定设备失败:", error);
   }
 }
 
@@ -133,62 +129,63 @@ async function loadBoundDevices() {
 const deviceList = computed(() => {
   return bleStore.devices.map((device) => {
     // 检查设备是否已绑定（通过蓝牙MAC地址匹配）
-    let isBound = false
-    let boundDeviceSn = ''
+    let isBound = false;
+    let boundDeviceSn = "";
 
     const boundDevice = boundDevices.value.find((bd) => {
       // 如果后端返回了蓝牙MAC，通过MAC匹配
       if (bd.bluetoothMac) {
-        return normalizeMac(bd.bluetoothMac) === normalizeMac(device.deviceId)
+        return normalizeMac(bd.bluetoothMac) === normalizeMac(device.deviceId);
       }
       // 否则通过 deviceSn 匹配 deviceId
-      return bd.deviceSn === device.deviceId
-    })
+      return bd.deviceSn === device.deviceId;
+    });
 
     if (boundDevice) {
-      isBound = true
-      boundDeviceSn = boundDevice.deviceSn
+      isBound = true;
+      boundDeviceSn = boundDevice.deviceSn;
     }
 
     return {
       ...device,
-      connected: bleStore.connected && bleStore.connectedDevice?.deviceId === device.deviceId,
+      connected:
+        bleStore.connected &&
+        bleStore.connectedDevice?.deviceId === device.deviceId,
       bound: isBound,
       deviceSn: boundDeviceSn, // 添加 deviceSn 字段
-    }
-  })
-})
+    };
+  });
+});
 
 /** 检查是否允许返回 */
 /** 返回按钮 */
 function handleClickLeft() {
-  uni.navigateBack()
+  uni.navigateBack();
 }
 
 onMounted(async () => {
   // 先获取绑定设备列表
-  await loadBoundDevices()
+  await loadBoundDevices();
 
   // 然后扫描蓝牙设备
-  globalLoading.loading('蓝牙搜索中...')
+  globalLoading.loading("蓝牙搜索中...");
   try {
-    await bleStore.scan()
-    globalLoading.close()
+    await bleStore.scan();
+    globalLoading.close();
 
-    console.log('扫描到的蓝牙设备:', bleStore.devices)
+    console.log("扫描到的蓝牙设备:", bleStore.devices);
 
     if (bleStore.devices.length === 0) {
-      globalToast.error('未搜索到蓝牙设备，请确保设备已开启蓝牙并靠近手机')
+      globalToast.error("未搜索到蓝牙设备，请确保设备已开启蓝牙并靠近手机");
+    } else {
+      globalToast.success(`搜索到 ${bleStore.devices.length} 个设备`);
     }
-    else {
-      globalToast.success(`搜索到 ${bleStore.devices.length} 个设备`)
-    }
+  } catch (error: any) {
+    globalLoading.close();
+    console.error(error)
+    globalToast.error(error?.errMsg || "蓝牙搜索失败，请重试");
   }
-  catch (error: any) {
-    globalLoading.close()
-    globalToast.error(error?.errMsg || '蓝牙搜索失败，请重试')
-  }
-})
+});
 // watch(
 //   () => bleStore.connected,
 //   (val) => {
@@ -199,183 +196,195 @@ onMounted(async () => {
 // )
 /** 跳转搜索页面 */
 function toSearch() {
-  router.push({ name: 'zy-Bluetooth' })
+  router.push({ name: "zy-Bluetooth" });
 }
 
-const showWifiPopup = ref(false)
+const showWifiPopup = ref(false);
 const wifiPickState = ref<{
-  resolve: (ssid: string) => void
-  reject: (e: any) => void
-} | null>(null)
+  resolve: (ssid: string) => void;
+  reject: (e: any) => void;
+} | null>(null);
 
-const showVolumePopup = ref(false)
-const volumeValue = ref(0)
+const showVolumePopup = ref(false);
+const volumeValue = ref(0);
 const volumePickState = ref<{
-  resolve: (volume: number) => void
-  reject: (e: any) => void
-} | null>(null)
+  resolve: (volume: number) => void;
+  reject: (e: any) => void;
+} | null>(null);
 
 function clampVolume(volume: number) {
-  if (!Number.isFinite(volume))
-    return 0
-  return Math.min(100, Math.max(0, Math.round(volume)))
+  if (!Number.isFinite(volume)) return 0;
+  return Math.min(100, Math.max(0, Math.round(volume)));
 }
 
 function handleVolumeCancel() {
   if (volumePickState.value) {
-    volumePickState.value.reject(new FlowCancelled())
-    volumePickState.value = null
+    volumePickState.value.reject(new FlowCancelled());
+    volumePickState.value = null;
   }
-  showVolumePopup.value = false
+  showVolumePopup.value = false;
 }
 
 function handleVolumeConfirm() {
   if (volumePickState.value) {
-    volumePickState.value.resolve(clampVolume(volumeValue.value))
-    volumePickState.value = null
+    volumePickState.value.resolve(clampVolume(volumeValue.value));
+    volumePickState.value = null;
   }
-  showVolumePopup.value = false
+  showVolumePopup.value = false;
 }
 
 function pickVolume(initialVolume: number): Promise<number> {
-  volumeValue.value = clampVolume(initialVolume)
-  showVolumePopup.value = true
+  volumeValue.value = clampVolume(initialVolume);
+  showVolumePopup.value = true;
   return new Promise<number>((resolve, reject) => {
-    volumePickState.value = { resolve, reject }
-  })
+    volumePickState.value = { resolve, reject };
+  });
 }
+watch(showVolumePopup, (newVal, oldVal) => {
+  console.log(`Count changed from ${oldVal} to ${newVal}`);
+  if (newVal) {
+    message
+      .confirm({
+        title: "音量调节",
+      })
+      .then(() => {
+        handleVolumeConfirm();
+      })
+      .catch((error) => {
+        console.log(error);
+        handleVolumeCancel();
+      });
+  }
+});
 
 function handleVolumeSliderChanging(e: any) {
-  volumeValue.value = clampVolume(e?.detail?.value ?? 0)
+  volumeValue.value = clampVolume(e?.detail?.value ?? 0);
 }
 
 function handleWifiCancel() {
   if (wifiPickState.value) {
-    wifiPickState.value.reject(new FlowCancelled())
-    wifiPickState.value = null
+    wifiPickState.value.reject(new FlowCancelled());
+    wifiPickState.value = null;
   }
-  showWifiPopup.value = false
+  showWifiPopup.value = false;
 }
 
 function handleWifiSelectSsid(ssid: string) {
   if (wifiPickState.value) {
-    wifiPickState.value.resolve(ssid)
-    wifiPickState.value = null
+    wifiPickState.value.resolve(ssid);
+    wifiPickState.value = null;
   }
-  showWifiPopup.value = false
+  showWifiPopup.value = false;
 }
 
 function pickWifiSsid(): Promise<string> {
-  showWifiPopup.value = true
+  showWifiPopup.value = true;
   return new Promise<string>((resolve, reject) => {
-    wifiPickState.value = { resolve, reject }
-  })
+    wifiPickState.value = { resolve, reject };
+  });
 }
 
 async function promptWifiPassword(ssid: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     globalMessage.prompt({
-      title: '输入WiFi密码',
+      title: "输入WiFi密码",
       msg: decodeSsidForDisplay(ssid),
-      inputValue: '',
-      inputPlaceholder: '请输入密码',
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
+      inputValue: "",
+      inputPlaceholder: "请输入密码",
+      confirmButtonText: "确定",
+      cancelButtonText: "取消",
       success: (res) => {
-        if (res.action === 'confirm') {
-          resolve(res.value || '')
-        }
-        else {
-          reject(new FlowCancelled())
+        if (res.action === "confirm") {
+          resolve(res.value || "");
+        } else {
+          reject(new FlowCancelled());
         }
       },
       fail: () => reject(new FlowCancelled()),
-    })
-  })
+    });
+  });
 }
 
-async function ensureBleConnected(device: { deviceId: string, name?: string }) {
-  if (bleStore.connected && bleStore.connectedDevice?.deviceId !== device.deviceId) {
+async function ensureBleConnected(device: { deviceId: string; name?: string }) {
+  if (
+    bleStore.connected &&
+    bleStore.connectedDevice?.deviceId !== device.deviceId
+  ) {
     try {
-      await bleStore.disconnect()
-    }
-    catch {}
+      await bleStore.disconnect();
+    } catch {}
   }
 
-  globalLoading.loading('连接中...')
-  await bleStore.connect(device)
-  globalLoading.close()
+  globalLoading.loading("连接中...");
+  await bleStore.connect(device);
+  globalLoading.close();
 }
 
-type ToastType = 'success' | 'error' | 'info' | 'warning'
+type ToastType = "success" | "error" | "info" | "warning";
 type ToastItem = {
-  type: ToastType
-  msg: string
-  durationMs?: number
-}
+  type: ToastType;
+  msg: string;
+  durationMs?: number;
+};
 
 function getToastDurationMs(item: ToastItem) {
-  if (typeof item.durationMs === 'number')
-    return item.durationMs
-  return item.type === 'success' ? 1500 : 2000
+  if (typeof item.durationMs === "number") return item.durationMs;
+  return item.type === "success" ? 1500 : 2000;
 }
 
 async function showToastsSequentially(items: ToastItem[]) {
   for (const item of items) {
-    const duration = getToastDurationMs(item)
-    globalToast[item.type]({ msg: item.msg, duration })
-    await new Promise(resolve => setTimeout(resolve, duration + 150))
+    const duration = getToastDurationMs(item);
+    globalToast[item.type]({ msg: item.msg, duration });
+    await new Promise((resolve) => setTimeout(resolve, duration + 150));
   }
 }
 
 async function runWithBleSession(
-  device: { deviceId: string, name?: string },
-  action: 'wifi' | 'bind' | 'volume',
+  device: { deviceId: string; name?: string },
+  action: "wifi" | "bind" | "volume",
   task: (pushToast: (item: ToastItem) => void) => Promise<void>,
 ) {
   if (busy.value) {
-    return
+    return;
   }
 
-  const toastItems: ToastItem[] = []
-  const pushToast = (item: ToastItem) => toastItems.push(item)
+  const toastItems: ToastItem[] = [];
+  const pushToast = (item: ToastItem) => toastItems.push(item);
 
-  busy.value = true
-  busyDeviceId.value = device.deviceId
-  busyAction.value = action
+  busy.value = true;
+  busyDeviceId.value = device.deviceId;
+  busyAction.value = action;
 
   try {
-    await ensureBleConnected(device)
-    await task(pushToast)
-  }
-  catch (e: any) {
+    await ensureBleConnected(device);
+    await task(pushToast);
+  } catch (e: any) {
     if (e instanceof FlowCancelled) {
-      return
+      return;
     }
-    pushToast({ type: 'error', msg: e?.message || '操作失败，请重试' })
-  }
-  finally {
-    showWifiPopup.value = false
-    wifiPickState.value = null
-    wifiScanning.value = false
-    wifiScanError.value = null
-    showVolumePopup.value = false
-    volumePickState.value = null
+    pushToast({ type: "error", msg: e?.message || "操作失败，请重试" });
+  } finally {
+    showWifiPopup.value = false;
+    wifiPickState.value = null;
+    wifiScanning.value = false;
+    wifiScanError.value = null;
+    showVolumePopup.value = false;
+    volumePickState.value = null;
 
     try {
-      await bleStore.disconnect()
-    }
-    catch {}
+      await bleStore.disconnect();
+    } catch {}
 
     await showToastsSequentially([
       ...toastItems,
-      { type: 'success', msg: '蓝牙已断开', durationMs: 1500 },
-    ])
+      { type: "success", msg: "蓝牙已断开", durationMs: 1500 },
+    ]);
 
-    busy.value = false
-    busyDeviceId.value = null
-    busyAction.value = null
-    globalLoading.close()
+    busy.value = false;
+    busyDeviceId.value = null;
+    busyAction.value = null;
+    globalLoading.close();
   }
 }
 
@@ -383,201 +392,189 @@ async function runWithBleSession(
 async function bindDevice(deviceId: string) {
   // 检查是否已连接
   if (!bleStore.connected || bleStore.connectedDevice?.deviceId !== deviceId) {
-    throw new Error('请先连接该设备')
+    throw new Error("请先连接该设备");
   }
 
   try {
-    globalLoading.loading('获取设备序列号...')
+    globalLoading.loading("获取设备序列号...");
     // 从蓝牙SDK获取设备序列号
-    const { sn } = await bleStore.client.getSn()
+    const { sn } = await bleStore.client.getSn();
 
-    globalLoading.loading('绑定中...')
+    globalLoading.loading("绑定中...");
     await Apis.miniAppDeviceController.bindDevice({
       data: { deviceSn: sn },
-    })
+    });
 
     // 绑定成功后立即更新本地状态，驱动按钮切换
-    const existed = boundDevices.value.find(bd => bd.deviceSn === sn)
+    const existed = boundDevices.value.find((bd) => bd.deviceSn === sn);
     if (existed) {
-      existed.bluetoothMac = deviceId
-    }
-    else {
+      existed.bluetoothMac = deviceId;
+    } else {
       boundDevices.value.push({
         deviceSn: sn,
         bluetoothMac: deviceId,
-      })
+      });
     }
-  }
-  catch (error: any) {
-    throw error
-  }
-  finally {
-    globalLoading.close()
+  } catch (error: any) {
+    throw error;
+  } finally {
+    globalLoading.close();
   }
 }
 
 async function handleClickBind(item: any) {
   await runWithBleSession(
     { deviceId: item.deviceId, name: item.name },
-    'bind',
+    "bind",
     async (pushToast) => {
       try {
-        await bindDevice(item.deviceId)
-        pushToast({ type: 'success', msg: '绑定成功' })
-      }
-      catch (e: any) {
-        pushToast({ type: 'error', msg: e?.message || '绑定失败' })
+        await bindDevice(item.deviceId);
+        pushToast({ type: "success", msg: "绑定成功" });
+      } catch (e: any) {
+        pushToast({ type: "error", msg: e?.message || "绑定失败" });
       }
     },
-  )
+  );
 }
 
 async function handleClickConnectNetwork(item: any) {
   await runWithBleSession(
     { deviceId: item.deviceId, name: item.name },
-    'wifi',
+    "wifi",
     async (pushToast) => {
       // 先打开 Wi-Fi 弹窗（提供取消），再扫描并填充列表
-      const ssidPromise = pickWifiSsid()
-      wifiScanning.value = true
-      wifiScanError.value = null
+      const ssidPromise = pickWifiSsid();
+      wifiScanning.value = true;
+      wifiScanError.value = null;
       try {
-        await bleStore.scanWifi()
-      }
-      catch (e: any) {
-        wifiScanError.value = e?.message || '扫描WiFi失败'
-      }
-      finally {
-        wifiScanning.value = false
+        await bleStore.scanWifi();
+      } catch (e: any) {
+        wifiScanError.value = e?.message || "扫描WiFi失败";
+      } finally {
+        wifiScanning.value = false;
       }
 
       if (wifiScanError.value) {
-        handleWifiCancel()
-        await ssidPromise.catch(() => {})
-        pushToast({ type: 'error', msg: wifiScanError.value })
-        return
+        handleWifiCancel();
+        await ssidPromise.catch(() => {});
+        pushToast({ type: "error", msg: wifiScanError.value });
+        return;
       }
 
       if (bleStore.wifiList.length === 0) {
-        handleWifiCancel()
-        await ssidPromise.catch(() => {})
-        pushToast({ type: 'error', msg: '暂无可连接WiFi' })
-        return
+        handleWifiCancel();
+        await ssidPromise.catch(() => {});
+        pushToast({ type: "error", msg: "暂无可连接WiFi" });
+        return;
       }
 
-      const ssid = await ssidPromise
-      const password = await promptWifiPassword(ssid)
-      if (!password)
-        throw new FlowCancelled()
+      const ssid = await ssidPromise;
+      const password = await promptWifiPassword(ssid);
+      if (!password) throw new FlowCancelled();
 
-      let provisionError: any = null
+      let provisionError: any = null;
       try {
-        globalLoading.loading('设备联网中...')
-        await bleStore.provisionWifi(ssid, password)
-      }
-      catch (e: any) {
-        provisionError = e
-      }
-      finally {
-        globalLoading.close()
+        globalLoading.loading("设备联网中...");
+        await bleStore.provisionWifi(ssid, password);
+      } catch (e: any) {
+        provisionError = e;
+      } finally {
+        globalLoading.close();
       }
 
-      let networkConnected = false
+      let networkConnected = false;
       try {
-        globalLoading.loading('检测网络中...')
-        const { connected } = await bleStore.refreshNetworkStatus()
-        networkConnected = connected
-      }
-      catch {}
-      finally {
-        globalLoading.close()
+        globalLoading.loading("检测网络中...");
+        const { connected } = await bleStore.refreshNetworkStatus();
+        networkConnected = connected;
+      } catch {
+      } finally {
+        globalLoading.close();
       }
 
       if (networkConnected) {
-        pushToast({ type: 'success', msg: '联网成功' })
-      }
-      else if (provisionError) {
-        pushToast({ type: 'error', msg: provisionError?.message || '配网失败' })
-      }
-      else {
-        pushToast({ type: 'error', msg: '设备未联网' })
+        pushToast({ type: "success", msg: "联网成功" });
+      } else if (provisionError) {
+        pushToast({
+          type: "error",
+          msg: provisionError?.message || "配网失败",
+        });
+      } else {
+        pushToast({ type: "error", msg: "设备未联网" });
       }
 
-      userStore.fetchUserInfo()
-      await loadBoundDevices()
+      userStore.fetchUserInfo();
+      await loadBoundDevices();
       const isBound = boundDevices.value.some((bd) => {
         if (bd.bluetoothMac) {
-          return normalizeMac(bd.bluetoothMac) === normalizeMac(item.deviceId)
+          return normalizeMac(bd.bluetoothMac) === normalizeMac(item.deviceId);
         }
-        return bd.deviceSn === item.deviceId
-      })
+        return bd.deviceSn === item.deviceId;
+      });
       if (!isBound) {
         const shouldBind = await new Promise<boolean>((resolve) => {
           globalMessage.confirm({
-            title: '绑定设备',
-            msg: '设备未绑定，是否立即绑定？',
-            confirmButtonText: '是',
-            cancelButtonText: '否',
-            success: res => resolve(res.action === 'confirm'),
+            title: "绑定设备",
+            msg: "设备未绑定，是否立即绑定？",
+            confirmButtonText: "是",
+            cancelButtonText: "否",
+            success: (res) => resolve(res.action === "confirm"),
             fail: () => resolve(false),
-          })
-        })
+          });
+        });
         if (shouldBind) {
           try {
-            await bindDevice(item.deviceId)
-            pushToast({ type: 'success', msg: '绑定成功' })
-          }
-          catch (e: any) {
-            pushToast({ type: 'error', msg: e?.message || '绑定失败' })
+            await bindDevice(item.deviceId);
+            pushToast({ type: "success", msg: "绑定成功" });
+          } catch (e: any) {
+            pushToast({ type: "error", msg: e?.message || "绑定失败" });
           }
         }
       }
     },
-  )
+  );
 }
 
 async function handleClickAdjustVolume(item: any) {
   await runWithBleSession(
     { deviceId: item.deviceId, name: item.name },
-    'volume',
+    "volume",
     async (pushToast) => {
-      let currentVolume = 0
+      let currentVolume = 0;
       try {
-        globalLoading.loading('获取音量中...')
-        const res = await bleStore.client.getVolume()
-        currentVolume = clampVolume(res?.volume ?? 0)
-      }
-      catch (e: any) {
-        pushToast({ type: 'error', msg: e?.message || '获取音量失败' })
-        return
-      }
-      finally {
-        globalLoading.close()
+        globalLoading.loading("获取音量中...");
+        const res = await bleStore.client.getVolume();
+        currentVolume = clampVolume(res?.volume ?? 0);
+      } catch (e: any) {
+        pushToast({ type: "error", msg: e?.message || "获取音量失败" });
+        return;
+      } finally {
+        globalLoading.close();
       }
 
-      const targetVolume = await pickVolume(currentVolume)
+      const targetVolume = await pickVolume(currentVolume);
       try {
-        globalLoading.loading('设置音量中...')
-        await bleStore.client.setVolume(targetVolume)
-        pushToast({ type: 'success', msg: `音量已设置为 ${targetVolume}` })
-      }
-      catch (e: any) {
-        pushToast({ type: 'error', msg: e?.message || '设置音量失败' })
-      }
-      finally {
-        globalLoading.close()
+        globalLoading.loading("设置音量中...");
+        await bleStore.client.setVolume(targetVolume);
+        pushToast({ type: "success", msg: `音量已设置为 ${targetVolume}` });
+      } catch (e: any) {
+        pushToast({ type: "error", msg: e?.message || "设置音量失败" });
+      } finally {
+        globalLoading.close();
       }
     },
-  )
+  );
 }
 </script>
 
 <template>
   <wd-navbar
     custom-style="background-color: transparent !important; border-bottom: none !important;"
-
     :bordered="false"
-    placeholder safe-area-inset-top left-arrow fixed
+    placeholder
+    safe-area-inset-top
+    left-arrow
+    fixed
     @click-left="handleClickLeft"
   >
     <template #title>
@@ -603,27 +600,32 @@ async function handleClickAdjustVolume(item: any) {
       @tap="toSearch"
     />
     <wd-gap />
-  <wd-text
+    <wd-text
       v-if="bleStore.scanning || bleStore.devices.length === 0"
       text="蓝牙搜索中..."
       size="large"
       custom-style="color:#fff"
     />
 
-    <wd-text
-      v-else
-      text="请选择设备"
-      size="large"
-      custom-style="color:#fff"
-    />
+    <wd-text v-else text="请选择设备" size="large" custom-style="color:#fff" />
     <wd-gap />
 
     <!-- 定位提示 -->
-    <view style="width: 90%; text-align: center; margin-bottom: 20rpx;display: flex;flex-direction: column;align-items: center;justify-content: center;">
-      <text style="color: rgba(255, 255, 255, 0.6); font-size: 24rpx;">
+    <view
+      style="
+        width: 90%;
+        text-align: center;
+        margin-bottom: 20rpx;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      "
+    >
+      <text style="color: rgba(255, 255, 255, 0.6); font-size: 24rpx">
         提示：需要开启手机定位才能扫描到蓝牙设备
       </text>
-      <text style="color: rgba(255, 255, 255, 0.6); font-size: 24rpx;">
+      <text style="color: rgba(255, 255, 255, 0.6); font-size: 24rpx">
         如持续无法连接，请退出当前页面，手动关闭手机设备蓝牙后重新打开再进入页面进行蓝牙扫描
       </text>
     </view>
@@ -640,149 +642,175 @@ async function handleClickAdjustVolume(item: any) {
         :key="item.deviceId"
         class="gradient-border"
       >
-        <view style="width: 100%; height: 100%; background-color: #2c3d68; border-radius: 12rpx">
+        <view
+          style="
+            width: 100%;
+            height: 100%;
+            background-color: #2c3d68;
+            border-radius: 12rpx;
+          "
+        >
           <view
             style="
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            color: #ffffff;
-            padding: 24rpx;
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              color: #ffffff;
+              padding: 24rpx;
             "
           >
             <view class="device-name-container">
               <text class="device-name">
-                {{ item.name || '未知设备' }}
+                {{ item.name || "未知设备" }}
               </text>
               <text v-if="item.bound && item.deviceSn" class="device-sn">
                 {{ item.deviceSn }}
               </text>
             </view>
 
-            <view style="display: flex; align-items: center">
+            <!-- <view style="display: flex; align-items: center;gap: 12rpx;">
               <text
                 style="font-size: 24rpx"
                 :style="{ color: item.connected ? '#7CFF7C' : '#657db3' }"
               >
-                {{ item.connected ? '已连接' : '未连接' }}
+                {{ item.connected ? "已连接" : "未连接" }}
               </text>
-              <app-icon v-if="item.connected" :name="bleStore.hasNetwork ? 'i-carbon:wifi' : 'i-carbon:wifi-off'" :color="bleStore.hasNetwork ? '#09e73e' : '#e73b09'" />
-              <image
-                style="width: 23rpx; height: 23rpx; margin-left: 4rpx"
-                src="@/static/icon-bluetooth-status.png"
+              <app-icon
+                :name="item.connected ?'i-carbon:bluetooth' : 'i-carbon:bluetooth-off'"
+                :color="item.connected ? '#7CFF7C' : '#657db3'"
+              />
+            </view> -->
+
+             <view style="display: flex; align-items: center;gap: 12rpx;">
+              <text
+                style="font-size: 24rpx"
+                :style="{ color: item.connected ? '#7CFF7C' : '#657db3' }"
+              >
+                {{ bleStore.currentNetworkStatus?.ssid }}
+              </text>
+              <app-icon
+                :name="
+                  bleStore.hasNetwork ? 'i-carbon:wifi' : 'i-carbon:wifi-off'
+                "
+                :color="bleStore.hasNetwork ? '#09e73e' : '#e73b09'"
               />
             </view>
           </view>
 
           <view class="divider" />
-	          <view class="button-container">
-	            <wd-button
-	              custom-class="flex-button"
-	              size="small"
-	              :loading="isBusyFor(item.deviceId, 'wifi')"
-	              :disabled="busy"
-	              @click.stop="handleClickConnectNetwork(item)"
-	            >
-	              连接网络
-	            </wd-button>
-	            <wd-button
-	              custom-class="flex-button"
-	              size="small"
-	              :loading="isBusyFor(item.deviceId, 'bind')"
-	              :disabled="busy || item.bound"
-	              @click.stop="handleClickBind(item)"
-	            >
-	              {{ item.bound ? '已绑定' : '绑定设备' }}
-	            </wd-button>
-	            <wd-button
-	              custom-class="flex-button"
-	              size="small"
-	              :loading="isBusyFor(item.deviceId, 'volume')"
-	              :disabled="busy"
-	              @click.stop="handleClickAdjustVolume(item)"
-	            >
-	              调整音量
-	            </wd-button>
-	          </view>
-	        </view>
-	      </view>
-	    </view>
+          <view class="button-container">
+            <wd-button
+              custom-class="flex-button"
+              size="small"
+              :loading="isBusyFor(item.deviceId, 'wifi')"
+              :disabled="busy"
+              @click.stop="handleClickConnectNetwork(item)"
+            >
+              连接网络
+            </wd-button>
+            <wd-button
+              custom-class="flex-button"
+              size="small"
+              :loading="isBusyFor(item.deviceId, 'bind')"
+              :disabled="busy || item.bound"
+              @click.stop="handleClickBind(item)"
+            >
+              {{ item.bound ? "已绑定" : "绑定设备" }}
+            </wd-button>
+            <wd-button
+              custom-class="flex-button"
+              size="small"
+              :loading="isBusyFor(item.deviceId, 'volume')"
+              :disabled="busy"
+              @click.stop="handleClickAdjustVolume(item)"
+            >
+              调整音量
+            </wd-button>
+          </view>
+        </view>
+      </view>
+    </view>
   </view>
-	  <wd-popup v-model="showWifiPopup" :close-on-click-modal="false" @close="handleWifiCancel">
-	    <view style="padding: 24rpx; width: 650rpx;">
-	      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx;">
-	        选择 Wi-Fi
-	      </view>
-      <scroll-view scroll-y style="max-height: 700rpx;">
-        <view v-if="wifiScanning" style="padding: 20rpx 0;">
-          <text style="font-size: 28rpx; color: rgba(0,0,0,0.6);">扫描 Wi‑Fi 中...</text>
+  <wd-popup
+    v-model="showWifiPopup"
+    :close-on-click-modal="false"
+    @close="handleWifiCancel"
+  >
+    <view style="padding: 24rpx; width: 650rpx">
+      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx">
+        选择 Wi-Fi
+      </view>
+      <scroll-view scroll-y style="max-height: 700rpx">
+        <view v-if="wifiScanning" style="padding: 20rpx 0">
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)"
+            >扫描 Wi‑Fi 中...</text
+          >
         </view>
-        <view v-else-if="wifiScanError" style="padding: 20rpx 0;">
-          <text style="font-size: 28rpx; color: rgba(0,0,0,0.6);">{{ wifiScanError }}</text>
+        <view v-else-if="wifiScanError" style="padding: 20rpx 0">
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">{{
+            wifiScanError
+          }}</text>
         </view>
-        <view v-else-if="bleStore.wifiList.length === 0" style="padding: 20rpx 0;">
-          <text style="font-size: 28rpx; color: rgba(0,0,0,0.6);">暂无可连接 Wi‑Fi</text>
+        <view
+          v-else-if="bleStore.wifiList.length === 0"
+          style="padding: 20rpx 0"
+        >
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)"
+            >暂无可连接 Wi‑Fi</text
+          >
         </view>
         <template v-else>
           <view
             v-for="(net, idx) in bleStore.wifiList"
             :key="idx"
-            style="padding: 20rpx 0; border-bottom: 1px solid rgba(0,0,0,0.06);"
+            style="
+              padding: 20rpx 0;
+              border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+            "
             @click="handleWifiSelectSsid(net.ssid)"
           >
-            <text style="font-size: 28rpx;">{{ decodeSsidForDisplay(net.ssid) }}</text>
+            <text style="font-size: 28rpx">{{
+              decodeSsidForDisplay(net.ssid)
+            }}</text>
           </view>
         </template>
       </scroll-view>
-      <view style="margin-top: 20rpx;">
+      <view style="margin-top: 20rpx">
         <wd-button block type="info" @click="handleWifiCancel">
           取消
         </wd-button>
       </view>
-	    </view>
-	  </wd-popup>
-	  <wd-popup v-model="showVolumePopup" :close-on-click-modal="false" @close="handleVolumeCancel">
-	    <view style="padding: 24rpx; width: 650rpx;">
-	      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx;">
-	        调整音量
-	      </view>
-	      <view style="margin-bottom: 16rpx; display: flex; align-items: center; justify-content: space-between;">
-	        <text style="font-size: 28rpx; color: rgba(0,0,0,0.85);">当前音量</text>
-	        <text style="font-size: 32rpx; font-weight: 600; color: rgba(0,0,0,0.9);">{{ volumeValue }}</text>
-	      </view>
-	      <slider
-	        :value="volumeValue"
-	        :min="0"
-	        :max="100"
-	        :step="1"
-	        activeColor="#4a7dff"
-	        backgroundColor="rgba(0,0,0,0.12)"
-	        blockColor="#4a7dff"
-	        @changing="handleVolumeSliderChanging"
-	        @change="handleVolumeSliderChanging"
-	      />
-	      <!-- Keep action buttons consistent with GlobalMessage (wd-message-box) visual style -->
-	      <view class="wd-message-box__actions wd-message-box__flex">
-	        <wd-button
-	          block
-	          type="info"
-	          custom-class="wd-message-box__actions-btn"
-	          @click="handleVolumeCancel"
-	        >
-	          取消
-	        </wd-button>
-	        <wd-button
-	          block
-	          type="primary"
-	          custom-class="wd-message-box__actions-btn"
-	          @click="handleVolumeConfirm"
-	        >
-	          确定
-	        </wd-button>
-	      </view>
-	    </view>
-	  </wd-popup>
-	</template>
+    </view>
+  </wd-popup>
+
+  <wd-message-box selector="wd-message-box-slot">
+    <view
+      style="
+        margin-bottom: 16rpx;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      "
+    >
+      <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.85)">当前音量</text>
+      <text
+        style="font-size: 32rpx; font-weight: 600; color: rgba(0, 0, 0, 0.9)"
+        >{{ volumeValue }}</text
+      >
+    </view>
+    <slider
+      :value="volumeValue"
+      :min="0"
+      :max="100"
+      :step="1"
+      activeColor="#4a7dff"
+      backgroundColor="rgba(0,0,0,0.12)"
+      blockColor="#4a7dff"
+      @changing="handleVolumeSliderChanging"
+      @change="handleVolumeSliderChanging"
+    />
+  </wd-message-box>
+</template>
 
 <style>
 .container {

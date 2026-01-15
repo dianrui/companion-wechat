@@ -84,7 +84,7 @@ onSuccess((res) => {
 
 const checked = computed(() => {
   const device = selectedDevice.value;
-  return isOnline(device?.lastOnlineAt);
+  return isOnline(device?.updatedAt);
 });
 
 function navigateTo(name: string) {

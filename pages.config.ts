@@ -10,6 +10,14 @@
 import { defineUniPages } from '@uni-helper/vite-plugin-uni-pages'
 
 export default defineUniPages({
+  //   permission: {
+  //   'scope.userLocation': {
+  //     desc: '用于搜索和连接附近的蓝牙设备',
+  //   },
+  //   'scope.bluetooth': {
+  //     desc: '用于连接和通信蓝牙设备',
+  //   },
+  // },
   pages: [],
   globalStyle: {
     // 导航栏配置

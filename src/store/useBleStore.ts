@@ -239,7 +239,7 @@ export const useBleStore = defineStore('ble', () => {
     }
   })
   const hasNetwork = computed(() => networkStatus.value?.connected === true)
-
+  const currentNetworkStatus = computed(() => networkStatus.value)
   const needConnectNetwork = computed(() =>
     connected.value && !hasNetwork.value,
   )
@@ -267,5 +267,6 @@ export const useBleStore = defineStore('ble', () => {
     provisionWifi,
     hasNetwork,
     refreshNetworkStatus,
+    currentNetworkStatus
   }
 })
