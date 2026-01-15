@@ -24,11 +24,11 @@ class FlowCancelled extends Error {
 
 const busy = ref(false)
 const busyDeviceId = ref<string | null>(null)
-const busyAction = ref<'wifi' | 'bind' | null>(null)
+const busyAction = ref<'wifi' | 'bind' | 'volume' | null>(null)
 const wifiScanning = ref(false)
 const wifiScanError = ref<string | null>(null)
 
-function isBusyFor(deviceId: string, action?: 'wifi' | 'bind') {
+function isBusyFor(deviceId: string, action?: 'wifi' | 'bind' | 'volume') {
   if (!busy.value)
     return false
   if (busyDeviceId.value !== deviceId)
@@ -208,6 +208,47 @@ const wifiPickState = ref<{
   reject: (e: any) => void
 } | null>(null)
 
+const showVolumePopup = ref(false)
+const volumeValue = ref(0)
+const volumePickState = ref<{
+  resolve: (volume: number) => void
+  reject: (e: any) => void
+} | null>(null)
+
+function clampVolume(volume: number) {
+  if (!Number.isFinite(volume))
+    return 0
+  return Math.min(100, Math.max(0, Math.round(volume)))
+}
+
+function handleVolumeCancel() {
+  if (volumePickState.value) {
+    volumePickState.value.reject(new FlowCancelled())
+    volumePickState.value = null
+  }
+  showVolumePopup.value = false
+}
+
+function handleVolumeConfirm() {
+  if (volumePickState.value) {
+    volumePickState.value.resolve(clampVolume(volumeValue.value))
+    volumePickState.value = null
+  }
+  showVolumePopup.value = false
+}
+
+function pickVolume(initialVolume: number): Promise<number> {
+  volumeValue.value = clampVolume(initialVolume)
+  showVolumePopup.value = true
+  return new Promise<number>((resolve, reject) => {
+    volumePickState.value = { resolve, reject }
+  })
+}
+
+function handleVolumeSliderChanging(e: any) {
+  volumeValue.value = clampVolume(e?.detail?.value ?? 0)
+}
+
 function handleWifiCancel() {
   if (wifiPickState.value) {
     wifiPickState.value.reject(new FlowCancelled())
@@ -289,7 +330,7 @@ async function showToastsSequentially(items: ToastItem[]) {
 
 async function runWithBleSession(
   device: { deviceId: string, name?: string },
-  action: 'wifi' | 'bind',
+  action: 'wifi' | 'bind' | 'volume',
   task: (pushToast: (item: ToastItem) => void) => Promise<void>,
 ) {
   if (busy.value) {
@@ -318,6 +359,8 @@ async function runWithBleSession(
     wifiPickState.value = null
     wifiScanning.value = false
     wifiScanError.value = null
+    showVolumePopup.value = false
+    volumePickState.value = null
 
     try {
       await bleStore.disconnect()
@@ -492,6 +535,41 @@ async function handleClickConnectNetwork(item: any) {
     },
   )
 }
+
+async function handleClickAdjustVolume(item: any) {
+  await runWithBleSession(
+    { deviceId: item.deviceId, name: item.name },
+    'volume',
+    async (pushToast) => {
+      let currentVolume = 0
+      try {
+        globalLoading.loading('获取音量中...')
+        const res = await bleStore.client.getVolume()
+        currentVolume = clampVolume(res?.volume ?? 0)
+      }
+      catch (e: any) {
+        pushToast({ type: 'error', msg: e?.message || '获取音量失败' })
+        return
+      }
+      finally {
+        globalLoading.close()
+      }
+
+      const targetVolume = await pickVolume(currentVolume)
+      try {
+        globalLoading.loading('设置音量中...')
+        await bleStore.client.setVolume(targetVolume)
+        pushToast({ type: 'success', msg: `音量已设置为 ${targetVolume}` })
+      }
+      catch (e: any) {
+        pushToast({ type: 'error', msg: e?.message || '设置音量失败' })
+      }
+      finally {
+        globalLoading.close()
+      }
+    },
+  )
+}
 </script>
 
 <template>
@@ -597,35 +675,44 @@ async function handleClickConnectNetwork(item: any) {
           </view>
 
           <view class="divider" />
-          <view class="button-container">
-            <wd-button
-              custom-class="flex-button"
-              size="small"
-              :loading="isBusyFor(item.deviceId, 'wifi')"
-              :disabled="busy"
-              @click.stop="handleClickConnectNetwork(item)"
-            >
-              连接网络
-            </wd-button>
-            <wd-button
-              custom-class="flex-button"
-              size="small"
-              :loading="isBusyFor(item.deviceId, 'bind')"
-              :disabled="busy || item.bound"
-              @click.stop="handleClickBind(item)"
-            >
-              {{ item.bound ? '已绑定' : '绑定设备' }}
-            </wd-button>
-          </view>
-        </view>
-      </view>
-    </view>
+	          <view class="button-container">
+	            <wd-button
+	              custom-class="flex-button"
+	              size="small"
+	              :loading="isBusyFor(item.deviceId, 'wifi')"
+	              :disabled="busy"
+	              @click.stop="handleClickConnectNetwork(item)"
+	            >
+	              连接网络
+	            </wd-button>
+	            <wd-button
+	              custom-class="flex-button"
+	              size="small"
+	              :loading="isBusyFor(item.deviceId, 'bind')"
+	              :disabled="busy || item.bound"
+	              @click.stop="handleClickBind(item)"
+	            >
+	              {{ item.bound ? '已绑定' : '绑定设备' }}
+	            </wd-button>
+	            <wd-button
+	              custom-class="flex-button"
+	              size="small"
+	              :loading="isBusyFor(item.deviceId, 'volume')"
+	              :disabled="busy"
+	              @click.stop="handleClickAdjustVolume(item)"
+	            >
+	              调整音量
+	            </wd-button>
+	          </view>
+	        </view>
+	      </view>
+	    </view>
   </view>
-  <wd-popup v-model="showWifiPopup" :close-on-click-modal="false" @close="handleWifiCancel">
-    <view style="padding: 24rpx; width: 650rpx;">
-      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx;">
-        选择 Wi-Fi
-      </view>
+	  <wd-popup v-model="showWifiPopup" :close-on-click-modal="false" @close="handleWifiCancel">
+	    <view style="padding: 24rpx; width: 650rpx;">
+	      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx;">
+	        选择 Wi-Fi
+	      </view>
       <scroll-view scroll-y style="max-height: 700rpx;">
         <view v-if="wifiScanning" style="padding: 20rpx 0;">
           <text style="font-size: 28rpx; color: rgba(0,0,0,0.6);">扫描 Wi‑Fi 中...</text>
@@ -652,9 +739,39 @@ async function handleClickConnectNetwork(item: any) {
           取消
         </wd-button>
       </view>
-    </view>
-  </wd-popup>
-</template>
+	    </view>
+	  </wd-popup>
+	  <wd-popup v-model="showVolumePopup" :close-on-click-modal="false" @close="handleVolumeCancel">
+	    <view style="padding: 24rpx; width: 650rpx;">
+	      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx;">
+	        调整音量
+	      </view>
+	      <view style="margin-bottom: 16rpx; display: flex; align-items: center; justify-content: space-between;">
+	        <text style="font-size: 28rpx; color: rgba(0,0,0,0.85);">当前音量</text>
+	        <text style="font-size: 32rpx; font-weight: 600; color: rgba(0,0,0,0.9);">{{ volumeValue }}</text>
+	      </view>
+	      <slider
+	        :value="volumeValue"
+	        :min="0"
+	        :max="100"
+	        :step="1"
+	        activeColor="#4a7dff"
+	        backgroundColor="rgba(0,0,0,0.12)"
+	        blockColor="#4a7dff"
+	        @changing="handleVolumeSliderChanging"
+	        @change="handleVolumeSliderChanging"
+	      />
+	      <view style="margin-top: 20rpx; display: flex; gap: 16rpx;">
+	        <wd-button block @click="handleVolumeCancel">
+	          取消
+	        </wd-button>
+	        <wd-button block type="info" @click="handleVolumeConfirm">
+	          确定
+	        </wd-button>
+	      </view>
+	    </view>
+	  </wd-popup>
+	</template>
 
 <style>
 .container {
