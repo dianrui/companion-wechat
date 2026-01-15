@@ -56,6 +56,8 @@ const boundDevices = ref<
   Array<{
     deviceSn: string;
     bluetoothMac?: string;
+    cloudNetworkConnected?: boolean;
+    cloudNetworkSsid?: string;
   }>
 >([]);
 
@@ -125,13 +127,19 @@ async function loadBoundDevices() {
     }
 
     boundDevices.value = res.devices.map((device) => {
+      const info: any = (device as any).deviceInfo || {};
       let bluetoothMac: string | undefined;
-      if (device.deviceInfo?.bluetooth?.mac) {
-        bluetoothMac = device.deviceInfo.bluetooth.mac as string;
-      }
+      if (info?.bluetooth?.mac) bluetoothMac = info.bluetooth.mac as string;
+
+      const link: any = info?.network?.link || null;
+      const cloudNetworkConnected = link?.connected === true;
+      const cloudNetworkSsid =
+        typeof link?.ssid === "string" ? (link.ssid as string) : undefined;
       return {
         deviceSn: device.deviceSn,
         bluetoothMac,
+        cloudNetworkConnected,
+        cloudNetworkSsid,
       };
     });
   } catch (error: any) {
@@ -167,6 +175,8 @@ const deviceList = computed(() => {
         bleStore.connectedDevice?.deviceId === device.deviceId,
       bound: isBound,
       deviceSn: boundDeviceSn, // 添加 deviceSn 字段
+      cloudNetworkConnected: boundDevice?.cloudNetworkConnected === true,
+      cloudNetworkSsid: boundDevice?.cloudNetworkSsid,
     };
   });
 });
@@ -239,26 +249,72 @@ async function handleOpsSelect({ item }: { item: any; index: number }) {
 
 function toKvRows(data: Record<string, any> | null) {
   if (!data) return [];
-  return Object.keys(data)
-    .sort()
-    .map((key) => {
-      const v = (data as any)[key];
-      let value = "-";
-      if (v === null || typeof v === "undefined") {
-        value = "-";
-      } else if (typeof v === "string") {
-        value = v || "-";
-      } else if (typeof v === "number" || typeof v === "boolean") {
-        value = String(v);
-      } else {
-        try {
-          value = JSON.stringify(v);
-        } catch {
-          value = String(v);
-        }
+  const keyLabels: Record<string, string> = {
+    connected: "连接状态",
+    ip: "网络地址",
+    rssi: "信号强度",
+    ssid: "WiFi名称",
+  };
+
+  const preferredOrder = ["connected", "ssid", "ip", "rssi"];
+  const keys = Object.keys(data);
+  keys.sort((a, b) => {
+    const ai = preferredOrder.indexOf(a);
+    const bi = preferredOrder.indexOf(b);
+    if (ai !== -1 || bi !== -1) {
+      return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+    }
+    return a.localeCompare(b);
+  });
+
+  return keys.map((key) => {
+    const v = (data as any)[key];
+
+    // Key-specific formatting for better UX.
+    if (key === "connected") {
+      return {
+        id: key,
+        label: keyLabels[key] || key,
+        value: v === true ? "已连接" : v === false ? "未连接" : "-",
+      };
+    }
+
+    if (key === "ssid") {
+      const ssid = typeof v === "string" ? v : v == null ? "" : String(v);
+      return {
+        id: key,
+        label: keyLabels[key] || key,
+        value: decodeSsidForDisplay(ssid) || "-",
+      };
+    }
+
+    if (key === "rssi") {
+      const n = typeof v === "number" ? v : Number(v);
+      // Typical RSSI is negative dBm; map to Low/Medium/High.
+      let level = "-";
+      if (Number.isFinite(n)) {
+        level = n >= -60 ? "高" : n >= -75 ? "中" : "低";
       }
-      return { key, value };
-    });
+      return { id: key, label: keyLabels[key] || key, value: level };
+    }
+
+    let value = "-";
+    if (v === null || typeof v === "undefined") {
+      value = "-";
+    } else if (typeof v === "string") {
+      value = v || "-";
+    } else if (typeof v === "number" || typeof v === "boolean") {
+      value = String(v);
+    } else {
+      try {
+        value = JSON.stringify(v);
+      } catch {
+        value = String(v);
+      }
+    }
+
+    return { id: key, label: keyLabels[key] || key, value };
+  });
 }
 
 const networkStatusRows = computed(() => toKvRows(networkStatusData.value));
@@ -813,6 +869,29 @@ async function handleClickAdjustVolume(item: any) {
                 {{ item.deviceSn }}
               </text>
               <text v-if="item.bound" class="device-status">已绑定</text>
+              <view v-if="item.bound" class="device-network">
+                <app-icon
+                  :name="
+                    item.cloudNetworkConnected
+                      ? 'i-carbon:wifi'
+                      : 'i-carbon:wifi-off'
+                  "
+                  :color="
+                    item.cloudNetworkConnected
+                      ? 'rgba(124, 255, 124, 0.9)'
+                      : 'rgba(255, 255, 255, 0.7)'
+                  "
+                />
+                <text class="device-network-text">
+                  {{
+                    item.cloudNetworkConnected
+                      ? item.cloudNetworkSsid
+                        ? decodeSsidForDisplay(item.cloudNetworkSsid)
+                        : "未知WiFi"
+                      : "未连接"
+                  }}
+                </text>
+              </view>
             </view>
 
             <!-- <view style="display: flex; align-items: center;gap: 12rpx;">
@@ -855,7 +934,7 @@ async function handleClickAdjustVolume(item: any) {
       <scroll-view scroll-y style="max-height: 700rpx">
         <view
           v-for="row in networkStatusRows"
-          :key="row.key"
+          :key="row.id"
           style="
             padding: 20rpx 0;
             border-bottom: 1px solid rgba(0, 0, 0, 0.06);
@@ -865,7 +944,7 @@ async function handleClickAdjustVolume(item: any) {
           "
         >
           <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">{{
-            row.key
+            row.label
           }}</text>
           <text
             style="
@@ -1031,6 +1110,20 @@ async function handleClickAdjustVolume(item: any) {
 .device-status {
   font-size: 18rpx;
   color: rgba(124, 255, 124, 0.9);
+}
+.device-network {
+  font-size: 18rpx;
+  color: rgba(255, 255, 255, 0.7);
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  min-width: 0;
+}
+.device-network-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 400rpx;
 }
 .subtitle {
   margin-top: 30rpx;
