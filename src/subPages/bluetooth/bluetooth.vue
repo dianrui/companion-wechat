@@ -26,11 +26,25 @@ class FlowCancelled extends Error {
 
 const busy = ref(false);
 const busyDeviceId = ref<string | null>(null);
-const busyAction = ref<"wifi" | "bind" | "volume" | null>(null);
+const busyAction = ref<"wifi" | "bind" | "volume" | "netStatus" | null>(null);
 const wifiScanning = ref(false);
 const wifiScanError = ref<string | null>(null);
 
-function isBusyFor(deviceId: string, action?: "wifi" | "bind" | "volume") {
+// Card action menu ("操作") state.
+const showOpsSheet = ref(false);
+const opsDeviceId = ref<string | null>(null);
+// Guard: disable "操作" immediately after selecting an action, before `busy` flips.
+const opsSelecting = ref(false);
+
+// Network status popup state.
+const showNetworkStatusPopup = ref(false);
+const networkStatusData = ref<Record<string, any> | null>(null);
+const networkStatusViewState = ref<{
+  resolve: () => void;
+  reject: (e: any) => void;
+} | null>(null);
+
+function isBusyFor(deviceId: string, action?: "wifi" | "bind" | "volume" | "netStatus") {
   if (!busy.value) return false;
   if (busyDeviceId.value !== deviceId) return false;
   if (!action) return true;
@@ -156,6 +170,114 @@ const deviceList = computed(() => {
     };
   });
 });
+
+const opsDevice = computed(() => {
+  if (!opsDeviceId.value) return null;
+  return deviceList.value.find((d) => d.deviceId === opsDeviceId.value) || null;
+});
+
+const opsActions = computed(() => {
+  const d = opsDevice.value;
+  if (!d) return [];
+
+  const disabledAll = busy.value || opsSelecting.value;
+  const actions: Array<any> = [
+    { name: "网络状态", disabled: disabledAll, action: "netStatus" },
+    { name: "连接网络", disabled: disabledAll, action: "wifi" },
+  ];
+
+  if (!d.bound) {
+    actions.push({ name: "绑定设备", disabled: disabledAll, action: "bind" });
+  }
+
+  actions.push({ name: "调整音量", disabled: disabledAll, action: "volume" });
+  return actions;
+});
+
+function openOps(deviceId: string) {
+  if (busy.value || opsSelecting.value) return;
+  opsDeviceId.value = deviceId;
+  showOpsSheet.value = true;
+}
+
+function closeOps() {
+  showOpsSheet.value = false;
+  opsDeviceId.value = null;
+}
+
+async function handleOpsSelect({ item }: { item: any; index: number }) {
+  const device = opsDevice.value;
+  // Close first (user requested), then perform the action.
+  showOpsSheet.value = false;
+  opsSelecting.value = true;
+
+  // Give the close animation a moment to finish before starting the next flow.
+  await new Promise((resolve) => setTimeout(resolve, 220));
+
+  try {
+    if (!device) return;
+    if (item?.action === "netStatus") {
+      await handleClickNetworkStatus(device);
+      return;
+    }
+    if (item?.action === "wifi") {
+      await handleClickConnectNetwork(device);
+      return;
+    }
+    if (item?.action === "bind") {
+      await handleClickBind(device);
+      return;
+    }
+    if (item?.action === "volume") {
+      await handleClickAdjustVolume(device);
+    }
+  } finally {
+    opsSelecting.value = false;
+    opsDeviceId.value = null;
+  }
+}
+
+function toKvRows(data: Record<string, any> | null) {
+  if (!data) return [];
+  return Object.keys(data)
+    .sort()
+    .map((key) => {
+      const v = (data as any)[key];
+      let value = "-";
+      if (v === null || typeof v === "undefined") {
+        value = "-";
+      } else if (typeof v === "string") {
+        value = v || "-";
+      } else if (typeof v === "number" || typeof v === "boolean") {
+        value = String(v);
+      } else {
+        try {
+          value = JSON.stringify(v);
+        } catch {
+          value = String(v);
+        }
+      }
+      return { key, value };
+    });
+}
+
+const networkStatusRows = computed(() => toKvRows(networkStatusData.value));
+
+function closeNetworkStatusPopup() {
+  if (networkStatusViewState.value) {
+    networkStatusViewState.value.resolve();
+    networkStatusViewState.value = null;
+  }
+  showNetworkStatusPopup.value = false;
+}
+
+function viewNetworkStatus(data: Record<string, any>) {
+  networkStatusData.value = data;
+  showNetworkStatusPopup.value = true;
+  return new Promise<void>((resolve, reject) => {
+    networkStatusViewState.value = { resolve, reject };
+  });
+}
 
 /** 检查是否允许返回 */
 /** 返回按钮 */
@@ -342,7 +464,7 @@ async function showToastsSequentially(items: ToastItem[]) {
 
 async function runWithBleSession(
   device: { deviceId: string; name?: string },
-  action: "wifi" | "bind" | "volume",
+  action: "wifi" | "bind" | "volume" | "netStatus",
   task: (pushToast: (item: ToastItem) => void) => Promise<void>,
 ) {
   if (busy.value) {
@@ -432,6 +554,30 @@ async function handleClickBind(item: any) {
         pushToast({ type: "success", msg: "绑定成功" });
       } catch (e: any) {
         pushToast({ type: "error", msg: e?.message || "绑定失败" });
+      }
+    },
+  );
+}
+
+async function handleClickNetworkStatus(item: any) {
+  await runWithBleSession(
+    { deviceId: item.deviceId, name: item.name },
+    "netStatus",
+    async (pushToast) => {
+      try {
+        let status: any = null;
+        try {
+          globalLoading.loading("获取网络状态...");
+          status = await bleStore.refreshNetworkStatus();
+        } finally {
+          globalLoading.close();
+        }
+
+        // Keep the session alive until the user closes the popup,
+        // then `runWithBleSession` will disconnect in its finally.
+        await viewNetworkStatus(status || {});
+      } catch (e: any) {
+        throw new Error(e?.message || "获取网络状态失败");
       }
     },
   );
@@ -666,6 +812,7 @@ async function handleClickAdjustVolume(item: any) {
               <text v-if="item.bound && item.deviceSn" class="device-sn">
                 {{ item.deviceSn }}
               </text>
+              <text v-if="item.bound" class="device-status">已绑定</text>
             </view>
 
             <!-- <view style="display: flex; align-items: center;gap: 12rpx;">
@@ -681,56 +828,68 @@ async function handleClickAdjustVolume(item: any) {
               />
             </view> -->
 
-             <view style="display: flex; align-items: center;gap: 12rpx;">
-              <text
-                style="font-size: 24rpx"
-                :style="{ color: item.connected ? '#7CFF7C' : '#657db3' }"
-              >
-                {{ bleStore.currentNetworkStatus?.ssid }}
-              </text>
-              <app-icon
-                :name="
-                  bleStore.hasNetwork ? 'i-carbon:wifi' : 'i-carbon:wifi-off'
-                "
-                :color="bleStore.hasNetwork ? '#09e73e' : '#e73b09'"
-              />
-            </view>
-          </view>
-
-          <view class="divider" />
-          <view class="button-container">
             <wd-button
-              custom-class="flex-button"
               size="small"
-              :loading="isBusyFor(item.deviceId, 'wifi')"
-              :disabled="busy"
-              @click.stop="handleClickConnectNetwork(item)"
+              :disabled="busy || opsSelecting"
+              @click.stop="openOps(item.deviceId)"
             >
-              连接网络
-            </wd-button>
-            <wd-button
-              custom-class="flex-button"
-              size="small"
-              :loading="isBusyFor(item.deviceId, 'bind')"
-              :disabled="busy || item.bound"
-              @click.stop="handleClickBind(item)"
-            >
-              {{ item.bound ? "已绑定" : "绑定设备" }}
-            </wd-button>
-            <wd-button
-              custom-class="flex-button"
-              size="small"
-              :loading="isBusyFor(item.deviceId, 'volume')"
-              :disabled="busy"
-              @click.stop="handleClickAdjustVolume(item)"
-            >
-              调整音量
+              操作
             </wd-button>
           </view>
         </view>
       </view>
     </view>
   </view>
+  <wd-action-sheet
+    v-model="showOpsSheet"
+    :actions="opsActions"
+    cancel-text="取消"
+    @close="closeOps"
+    @select="handleOpsSelect"
+  />
+  <wd-popup v-model="showNetworkStatusPopup" @close="closeNetworkStatusPopup">
+    <view style="padding: 24rpx; width: 650rpx">
+      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx">
+        网络状态
+      </view>
+      <scroll-view scroll-y style="max-height: 700rpx">
+        <view
+          v-for="row in networkStatusRows"
+          :key="row.key"
+          style="
+            padding: 20rpx 0;
+            border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+            display: flex;
+            justify-content: space-between;
+            gap: 24rpx;
+          "
+        >
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">{{
+            row.key
+          }}</text>
+          <text
+            style="
+              font-size: 28rpx;
+              color: rgba(0, 0, 0, 0.9);
+              text-align: right;
+              word-break: break-all;
+            "
+            >{{ row.value }}</text
+          >
+        </view>
+        <view v-if="networkStatusRows.length === 0" style="padding: 20rpx 0">
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)"
+            >暂无数据</text
+          >
+        </view>
+      </scroll-view>
+      <view style="margin-top: 20rpx">
+        <wd-button block type="info" @click="closeNetworkStatusPopup">
+          关闭
+        </wd-button>
+      </view>
+    </view>
+  </wd-popup>
   <wd-popup
     v-model="showWifiPopup"
     :close-on-click-modal="false"
@@ -868,6 +1027,10 @@ async function handleClickAdjustVolume(item: any) {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 400rpx;
+}
+.device-status {
+  font-size: 18rpx;
+  color: rgba(124, 255, 124, 0.9);
 }
 .subtitle {
   margin-top: 30rpx;
