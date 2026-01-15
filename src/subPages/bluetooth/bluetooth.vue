@@ -862,13 +862,15 @@ async function handleClickAdjustVolume(item: any) {
             "
           >
             <view class="device-name-container">
-              <text class="device-name">
-                {{ item.name || "未知设备" }}
-              </text>
+              <view class="device-name-row">
+                <text class="device-name">
+                  {{ item.name || "未知设备" }}
+                </text>
+                <text v-if="item.bound" class="device-bound-tag">（已绑定）</text>
+              </view>
               <text v-if="item.bound && item.deviceSn" class="device-sn">
                 {{ item.deviceSn }}
               </text>
-              <text v-if="item.bound" class="device-status">已绑定</text>
               <view v-if="item.bound" class="device-network">
                 <app-icon
                   :name="
@@ -1094,10 +1096,20 @@ async function handleClickAdjustVolume(item: any) {
   flex-direction: column;
   gap: 4rpx;
 }
+.device-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8rpx;
+  min-width: 0;
+}
 .device-name {
   font-size: 36rpx;
   color: #ffffff;
   font-weight: 500;
+}
+.device-bound-tag {
+  font-size: 24rpx;
+  color: rgba(255, 255, 255, 0.7);
 }
 .device-sn {
   font-size: 18rpx;
@@ -1106,10 +1118,6 @@ async function handleClickAdjustVolume(item: any) {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 400rpx;
-}
-.device-status {
-  font-size: 18rpx;
-  color: rgba(124, 255, 124, 0.9);
 }
 .device-network {
   font-size: 18rpx;
