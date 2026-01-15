@@ -762,10 +762,10 @@ async function handleClickAdjustVolume(item: any) {
 	        @change="handleVolumeSliderChanging"
 	      />
 	      <view style="margin-top: 20rpx; display: flex; gap: 16rpx;">
-	        <wd-button block @click="handleVolumeCancel">
+	        <wd-button block type="info" @click="handleVolumeCancel">
 	          取消
 	        </wd-button>
-	        <wd-button block type="info" @click="handleVolumeConfirm">
+	        <wd-button block type="primary" @click="handleVolumeConfirm">
 	          确定
 	        </wd-button>
 	      </view>
