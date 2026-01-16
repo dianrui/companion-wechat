@@ -46,7 +46,7 @@ export async function handleAlovaResponse(
     // globalToast.error({ msg: '登录已过期，请重新登录！', duration: 500 })
     const timer = setTimeout(() => {
       clearTimeout(timer)
-      router.replaceAll({ name: 'login' })
+      // router.replaceAll({ name: 'login' })
     }, 500)
 
     throw new ApiError('登录已过期，请重新登录！', statusCode, data)
@@ -71,7 +71,7 @@ export async function handleAlovaResponse(
     // globalToast.error({ msg: '登录已过期，请重新登录！', duration: 1500 })
     const timer = setTimeout(() => {
       clearTimeout(timer)
-      router.replaceAll({ name: 'login' })
+      // router.replaceAll({ name: 'login' })
     }, 500)
     console.error('登录已过期，请重新登录！', json)
     throw new ApiError('登录已过期，请重新登录！', json.code, json.data)
@@ -105,7 +105,7 @@ export function handleAlovaError(error: any, method: Method) {
     globalToast.error({ msg: '登录已过期，请重新登录！', duration: 1500 })
     const timer = setTimeout(() => {
       clearTimeout(timer)
-      router.replaceAll({ name: 'login' })
+      // router.replaceAll({ name: 'login' })
     }, 1500)
     throw new ApiError('登录已过期，请重新登录！', error.code, error.data)
   }

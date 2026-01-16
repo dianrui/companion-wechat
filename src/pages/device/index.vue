@@ -457,7 +457,10 @@ function bindPtsRole(item: RoleItemDTO, index: number) {
     return;
   }
   tempRoleIndex.value = index;
-
+  if(userStore.touristMode){
+    selectedRoleIndex.value = index
+    console.log('selectedRoleIndex',selectedRoleIndex.value,index)
+  }
   if (!userStore.touristMode) {
     message
       .confirm({
@@ -552,7 +555,7 @@ const tagTypes = ["primary", "success", "warning", "danger", "info"];
           <app-icon
             :name="getBatteryStatus().icon"
             :color="getBatteryStatus().color"
-            size="24"
+            :size="24"
           />
           <wd-text
             :text="`电池电量: ${currentDevice?.deviceInfo?.battery?.percent ? `${currentDevice?.deviceInfo?.battery?.percent}%` : '--'}`"
