@@ -113,6 +113,13 @@ Wot Starter
 
 ## 修改记录
 
+### 2026-01-16
+- **蓝牙页 (src/subPages/bluetooth/bluetooth.vue)**:
+  - 未登录时始终置顶展示“演示设备”卡片，真实扫描结果依次排列，其网络/音量操作走本地模拟，不触发网络。
+  - 登录后才请求“我的设备”与用户信息；游客模式仍可扫描并直接与真实设备进行配网、音量等 BLE 交互。
+- **用户状态 (src/store/userStore.ts)**:
+  - 新增 `isAuthenticated` 判定（token 存在且未过期），登出重置游客模式，登录/续期时自动退出游客模式。
+
 ### 2026-01-15
 - **蓝牙页 (src/subPages/bluetooth/bluetooth.vue)**:
   - 在“连接网络”“绑定设备”后新增“调整音量”按钮。

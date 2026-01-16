@@ -29,6 +29,18 @@ const busyDeviceId = ref<string | null>(null);
 const busyAction = ref<"wifi" | "bind" | "volume" | "netStatus" | null>(null);
 const wifiScanning = ref(false);
 const wifiScanError = ref<string | null>(null);
+const usingDemoWifiList = ref(false);
+const demoWifiList = ref<Array<{ ssid: string }>>([
+  { ssid: "DemoWiFi-2.4G" },
+  { ssid: "DemoWiFi-5G" },
+  { ssid: "家庭路由器" },
+]);
+const isAuthenticated = computed(() => userStore.isAuthenticated);
+const demoDeviceState = reactive({
+  volume: 35,
+  cloudNetworkConnected: false,
+  cloudNetworkSsid: "",
+});
 
 // Card action menu ("操作") state.
 const showOpsSheet = ref(false);
@@ -150,19 +162,16 @@ async function loadBoundDevices() {
   }
 }
 
-/** 合并设备列表和连接状态、绑定状态 */
+/** 合并设备列表和连接状态、绑定状态，未登录时演示卡片置顶 */
 const deviceList = computed(() => {
-  return bleStore.devices.map((device) => {
-    // 检查设备是否已绑定（通过蓝牙MAC地址匹配）
+  const merged = bleStore.devices.map((device) => {
     let isBound = false;
     let boundDeviceSn = "";
 
     const boundDevice = boundDevices.value.find((bd) => {
-      // 如果后端返回了蓝牙MAC，通过MAC匹配
       if (bd.bluetoothMac) {
         return normalizeMac(bd.bluetoothMac) === normalizeMac(device.deviceId);
       }
-      // 否则通过 deviceSn 匹配 deviceId
       return bd.deviceSn === device.deviceId;
     });
 
@@ -177,11 +186,28 @@ const deviceList = computed(() => {
         bleStore.connected &&
         bleStore.connectedDevice?.deviceId === device.deviceId,
       bound: isBound,
-      deviceSn: boundDeviceSn, // 添加 deviceSn 字段
+      deviceSn: boundDeviceSn,
       cloudNetworkConnected: boundDevice?.cloudNetworkConnected === true,
       cloudNetworkSsid: boundDevice?.cloudNetworkSsid,
+      isDemo: false,
     };
   });
+
+  if (!isAuthenticated.value) {
+    const demoDevice = {
+      deviceId: "demo-device",
+      name: "演示设备",
+      connected: false,
+      bound: true,
+      deviceSn: "DEMO-0001",
+      cloudNetworkConnected: demoDeviceState.cloudNetworkConnected,
+      cloudNetworkSsid: demoDeviceState.cloudNetworkSsid,
+      isDemo: true,
+    };
+    return [demoDevice, ...merged];
+  }
+
+  return merged;
 });
 
 const opsDevice = computed(() => {
@@ -229,6 +255,21 @@ async function handleOpsSelect({ item }: { item: any; index: number }) {
 
   try {
     if (!device) return;
+    if (device.isDemo) {
+      if (item?.action === "netStatus") {
+        await handleDemoNetworkStatus();
+        return;
+      }
+      if (item?.action === "wifi") {
+        await handleDemoConnectNetwork();
+        return;
+      }
+      if (item?.action === "volume") {
+        await handleDemoAdjustVolume();
+        return;
+      }
+      return;
+    }
     if (item?.action === "netStatus") {
       await handleClickNetworkStatus(device);
       return;
@@ -346,7 +387,7 @@ function handleClickLeft() {
 
 onMounted(async () => {
   // 先获取绑定设备列表
-  if (!userStore.touristMode) {
+  if (isAuthenticated.value) {
     await loadBoundDevices();
   }
 
@@ -387,6 +428,9 @@ const wifiPickState = ref<{
   resolve: (ssid: string) => void;
   reject: (e: any) => void;
 } | null>(null);
+const wifiListUi = computed(() =>
+  usingDemoWifiList.value ? demoWifiList.value : bleStore.wifiList,
+);
 
 const showVolumePopup = ref(false);
 const volumeValue = ref(0);
@@ -571,6 +615,69 @@ async function runWithBleSession(
   }
 }
 
+function resetDemoWifiUi() {
+  showWifiPopup.value = false;
+  wifiPickState.value = null;
+  wifiScanning.value = false;
+  wifiScanError.value = null;
+  usingDemoWifiList.value = false;
+}
+
+async function handleDemoAdjustVolume() {
+  try {
+    const targetVolume = await pickVolume(demoDeviceState.volume);
+    demoDeviceState.volume = targetVolume;
+    globalToast.success({ msg: `演示：音量已设置为 ${targetVolume}` });
+  } catch (e) {
+    if (!(e instanceof FlowCancelled)) {
+      globalToast.error({ msg: "演示：音量设置失败" });
+    }
+  } finally {
+    showVolumePopup.value = false;
+  }
+}
+
+async function handleDemoNetworkStatus() {
+  const status = {
+    connected: demoDeviceState.cloudNetworkConnected,
+    ssid: demoDeviceState.cloudNetworkSsid || null,
+    rssi: demoDeviceState.cloudNetworkConnected ? -42 : null,
+    ip: demoDeviceState.cloudNetworkConnected ? "192.168.1.120" : "-",
+  };
+  await viewNetworkStatus(status);
+  globalToast.info({ msg: "演示：网络状态仅供参考" });
+}
+
+async function handleDemoConnectNetwork() {
+  try {
+    usingDemoWifiList.value = true;
+    const ssidPromise = pickWifiSsid();
+    wifiScanning.value = true;
+    wifiScanError.value = null;
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    wifiScanning.value = false;
+
+    const ssid = await ssidPromise;
+    const password = await promptWifiPassword(ssid);
+    if (!password) throw new FlowCancelled();
+
+    globalLoading.loading("演示：设备联网中...");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    demoDeviceState.cloudNetworkConnected = true;
+    demoDeviceState.cloudNetworkSsid = ssid;
+    globalToast.success({ msg: "演示：联网成功" });
+  } catch (e: any) {
+    if (e instanceof FlowCancelled) {
+      return;
+    }
+    globalToast.error({ msg: e?.message || "演示：联网失败" });
+  } finally {
+    globalLoading.close();
+    resetDemoWifiUi();
+  }
+}
+
 /** 绑定设备 */
 async function bindDevice(deviceId: string) {
   // 检查是否已连接
@@ -645,6 +752,7 @@ async function handleClickNetworkStatus(item: any) {
 }
 
 async function handleClickConnectNetwork(item: any) {
+  usingDemoWifiList.value = false;
   await runWithBleSession(
     { deviceId: item.deviceId, name: item.name },
     "wifi",
@@ -710,7 +818,7 @@ async function handleClickConnectNetwork(item: any) {
         pushToast({ type: "error", msg: "设备未联网" });
       }
 
-      if (!userStore.touristMode) {
+      if (isAuthenticated.value) {
         userStore.fetchUserInfo();
         await loadBoundDevices();
       }
@@ -811,8 +919,15 @@ async function handleClickAdjustVolume(item: any) {
     />
     <wd-gap />
     <wd-text
-      v-if="bleStore.scanning || bleStore.devices.length === 0"
+      v-if="bleStore.scanning"
       text="蓝牙搜索中..."
+      size="large"
+      custom-style="color:#fff"
+    />
+
+    <wd-text
+      v-else-if="deviceList.length === 0"
+      text="暂无可用设备"
       size="large"
       custom-style="color:#fff"
     />
@@ -840,7 +955,7 @@ async function handleClickAdjustVolume(item: any) {
       </text>
     </view>
 
-    <view v-if="bleStore.devices.length > 0" class="container">
+    <view v-if="deviceList.length > 0" class="container">
       <view style="width: 90%">
         <wd-text text="  可用设备" custom-style="color:#fff" />
       </view>
@@ -1001,17 +1116,14 @@ async function handleClickAdjustVolume(item: any) {
             wifiScanError
           }}</text>
         </view>
-        <view
-          v-else-if="bleStore.wifiList.length === 0"
-          style="padding: 20rpx 0"
-        >
+        <view v-else-if="wifiListUi.length === 0" style="padding: 20rpx 0">
           <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)"
             >暂无可连接 Wi‑Fi</text
           >
         </view>
         <template v-else>
           <view
-            v-for="(net, idx) in bleStore.wifiList"
+            v-for="(net, idx) in wifiListUi"
             :key="idx"
             style="
               padding: 20rpx 0;

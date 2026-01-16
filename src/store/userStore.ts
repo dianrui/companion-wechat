@@ -25,6 +25,14 @@ export const useUserStore = defineStore('user', {
     /** 是否已登录（仅判断 token 是否存在） */
     isUserLoggedIn: state => !!state.token,
 
+    /** 是否已通过 token 校验（存在且未过期） */
+    isAuthenticated: state => {
+      if (!state.token) return false
+      const expireAt = uni.getStorageSync('expireAt')
+      if (!expireAt) return false
+      return Date.now() < expireAt
+    },
+
     /** 显示昵称（手机号兜底） */
     displayName: state => state.userInfo?.phone ?? '未登录用户',
   },
@@ -90,6 +98,7 @@ export const useUserStore = defineStore('user', {
 
       this.token = token
       this.isLoggedIn = !!token
+      this.touristMode = !token
 
       uni.setStorageSync('authToken', token)
       uni.setStorageSync('refreshToken', refreshToken)
@@ -141,11 +150,14 @@ export const useUserStore = defineStore('user', {
      */
     async checkAuthStatus() {
       const token = uni.getStorageSync('authToken')
-      if (!token)
+      if (!token) {
+        this.touristMode = true
         return false
+      }
 
       this.token = token
       this.isLoggedIn = true
+      this.touristMode = false
 
       // token 过期 → 刷新
       if (this.isTokenExpired()) {
@@ -189,6 +201,7 @@ export const useUserStore = defineStore('user', {
       this.token = ''
       this.userInfo = null
       this.isLoggedIn = false
+      this.touristMode = true
       this.currentDevice = null
       this.myDevices = []
       uni.removeStorageSync('authToken')
