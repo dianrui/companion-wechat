@@ -46,7 +46,7 @@ onShow(() => {
   console.log("Tab 页显示，刷新角色列表");
   fetchRoles();
 });
-const selectedRoleIndex = ref(-1);
+const selectedRoleIndex = ref(0);
 const currentRole = computed(() => {
   return rolesResponse.value?.roles?.[selectedRoleIndex.value];
 });
@@ -449,32 +449,34 @@ function select({
 }
 function bindPtsRole(item: RoleItemDTO, index: number) {
   console.log("currentDevice", currentDevice.value);
-  if (!currentDevice.value) {
-    globalToast.warning("暂无绑定设备,请先绑定");
-    return;
-  }
+  // if (!currentDevice.value) {
+  //   globalToast.warning("暂无绑定设备,请先绑定");
+  //   return;
+  // }
   if (selectedRoleIndex.value === index) {
     return;
   }
   tempRoleIndex.value = index;
 
-  message
-    .confirm({
-      title: "确定选择?",
-    })
-    .then(() => {
-      setDevicePtsRole({
-        pathParams: {
-          deviceId: currentDevice.value!.deviceId,
-        },
-        data: {
-          ptsRoleId: item.roleId,
-        },
+  if (!userStore.touristMode) {
+    message
+      .confirm({
+        title: "确定选择?",
+      })
+      .then(() => {
+        setDevicePtsRole({
+          pathParams: {
+            deviceId: currentDevice.value!.deviceId,
+          },
+          data: {
+            ptsRoleId: item.roleId,
+          },
+        });
+      })
+      .catch((error) => {
+        console.log(error);
       });
-    })
-    .catch((error) => {
-      console.log(error);
-    });
+  }
 }
 const tagList = computed(() =>
   (currentRole.value?.tags || "")
@@ -524,21 +526,11 @@ const tagTypes = ["primary", "success", "warning", "danger", "info"];
       <wd-gap />
       <view style="display: flex; align-items: flex-end">
         <wd-text
-          text="
-            请先登录
-          "
-          v-if="userStore.touristMode"
-          @click="router.push({name:'login'})"
-          custom-style="color:#fff; font-size:36rpx;"
-        />
-
-        <wd-text
           :text="
             currentDevice?.ptsRoleName ||
             currentDevice?.ptsRoleNameAlias ||
             '暂无绑定设备'
           "
-          v-if="!userStore.touristMode"
           custom-style="color:#fff; font-size:36rpx;"
         />
 

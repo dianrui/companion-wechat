@@ -55,6 +55,9 @@ router.beforeEach((to, from, next) => {
     })
   }
 
+  if(to.name === 'vip'){
+    return next(false)
+  }
   // 继续导航
   next()
 })

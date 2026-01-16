@@ -44,7 +44,10 @@ const networkStatusViewState = ref<{
   reject: (e: any) => void;
 } | null>(null);
 
-function isBusyFor(deviceId: string, action?: "wifi" | "bind" | "volume" | "netStatus") {
+function isBusyFor(
+  deviceId: string,
+  action?: "wifi" | "bind" | "volume" | "netStatus",
+) {
   if (!busy.value) return false;
   if (busyDeviceId.value !== deviceId) return false;
   if (!action) return true;
@@ -343,7 +346,9 @@ function handleClickLeft() {
 
 onMounted(async () => {
   // 先获取绑定设备列表
-  await loadBoundDevices();
+  if (!userStore.touristMode) {
+    await loadBoundDevices();
+  }
 
   // 然后扫描蓝牙设备
   globalLoading.loading("蓝牙搜索中...");
@@ -360,7 +365,7 @@ onMounted(async () => {
     }
   } catch (error: any) {
     globalLoading.close();
-    console.error(error)
+    console.error(error);
     globalToast.error(error?.errMsg || "蓝牙搜索失败，请重试");
   }
 });
@@ -705,8 +710,11 @@ async function handleClickConnectNetwork(item: any) {
         pushToast({ type: "error", msg: "设备未联网" });
       }
 
-      userStore.fetchUserInfo();
-      await loadBoundDevices();
+      if (!userStore.touristMode) {
+        userStore.fetchUserInfo();
+        await loadBoundDevices();
+      }
+
       const isBound = boundDevices.value.some((bd) => {
         if (bd.bluetoothMac) {
           return normalizeMac(bd.bluetoothMac) === normalizeMac(item.deviceId);
@@ -866,7 +874,9 @@ async function handleClickAdjustVolume(item: any) {
                 <text class="device-name">
                   {{ item.name || "未知设备" }}
                 </text>
-                <text v-if="item.bound" class="device-bound-tag">（已绑定）</text>
+                <text v-if="item.bound" class="device-bound-tag"
+                  >（已绑定）</text
+                >
               </view>
               <text v-if="item.bound && item.deviceSn" class="device-sn">
                 {{ item.deviceSn }}

@@ -281,7 +281,7 @@ async function chooseAvatar() {
       </view>
     </view>
     <wd-gap />
-    <view class="custom-card">
+    <view class="custom-card" v-if="false">
       <view class="card-row" @click="toVip">
         <!-- 左侧文本 -->
         <text class="card-title">
