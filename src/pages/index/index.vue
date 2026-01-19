@@ -235,8 +235,7 @@ watch(
     <wd-gap />
     <wd-card
       v-if="
-        Array.isArray(myDevicesResponse?.devices) &&
-        myDevicesResponse?.devices?.length > 0
+      true
       "
       custom-style="background-color:#31436F;padding:12px;width:85%;"
     >
