@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BannersResponse } from "@/api/globals";
 import { createGlobalLoadingMiddleware } from "@/api/core/middleware";
+import { parseLastOnlineAtToMs } from "@/utils";
 
 const userStore = useUserStore();
 
@@ -41,24 +42,41 @@ onShow(() => {
   console.log("onShow", "首页");
   getBanners();
 
-  if (!userStore.touristMode) {
+  // Only fetch devices when authenticated; some states may have token but it's expired/invalid.
+  if (userStore.isAuthenticated) {
     send();
   }
 });
 function isOnline(lastOnlineAt?: string | number): boolean {
-  if (lastOnlineAt == null) return false;
-
-  const last = Number(lastOnlineAt);
-  if (Number.isNaN(last)) return false;
-
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  return nowSeconds - last <= 60;
+  const lastMs = parseLastOnlineAtToMs(lastOnlineAt ?? null);
+  if (lastMs == null) return false;
+  return Date.now() - lastMs <= 2 * 60 * 1000;
 }
 
 const selectedDeviceIndex = ref(0);
-const selectedDevice = computed(() => {
+
+// Not authenticated: show a demo device so users can browse the UI without logging in.
+const uiDevices = computed<any[]>(() => {
   const devices = myDevicesResponse.value?.devices || [];
-  return devices[selectedDeviceIndex.value] || null;
+  if (userStore.isAuthenticated) return devices;
+
+  return [
+    {
+      deviceSn: "DEMO-0001",
+      ptsRoleNameAlias: "演示设备，仅供体验",
+      ptsRoleName: "星雅",
+      modelName: "演示设备",
+      updatedAt: 0,
+      deviceInfo: {
+        volume: { percent: 35 },
+        battery: { percent: 80 },
+      },
+      isDemo: true,
+    },
+  ];
+});
+const selectedDevice = computed(() => {
+  return uiDevices.value[selectedDeviceIndex.value] || null;
 });
 const unbinding = ref(false);
 
@@ -82,6 +100,19 @@ onSuccess((res) => {
   }
 });
 
+watch(
+  () => uiDevices.value.length,
+  (len) => {
+    if (len === 0) {
+      selectedDeviceIndex.value = 0;
+      return;
+    }
+    if (selectedDeviceIndex.value >= len) {
+      selectedDeviceIndex.value = len - 1;
+    }
+  },
+);
+
 const checked = computed(() => {
   const device = selectedDevice.value;
   return isOnline(device?.updatedAt);
@@ -98,7 +129,7 @@ function toDeviceTab() {
 }
 
 async function handleUnbindSelectedDevice() {
-  if (userStore.touristMode) {
+  if (!userStore.isAuthenticated) {
     return;
   }
 
@@ -213,7 +244,7 @@ watch(
       style="width: 90%; display: flex; justify-content: flex-start; gap: 12px"
     >
       <image
-        v-for="(item, index) in myDevicesResponse?.devices || []"
+        v-for="(item, index) in uiDevices"
         :key="index"
         :src="
           index === selectedDeviceIndex
@@ -275,7 +306,7 @@ watch(
                 custom-style="color:white"
               />
               <wd-button
-                v-if="!userStore.touristMode"
+                v-if="userStore.isAuthenticated"
                 size="small"
                 custom-style="padding: 0 18rpx; height: 48rpx; line-height: 48rpx;"
                 type="danger"
