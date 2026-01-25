@@ -267,8 +267,37 @@ export interface UpdateUserProfileRequest {
 }
 export interface SubmitFeedbackRequest {
   type: 'ORDER' | 'EXPERIENCE' | 'SUGGESTION' | 'ACCOUNT' | 'OTHER';
+  subType:
+    | 'CONNECT_UNABLE'
+    | 'CONNECT_UNSTABLE'
+    | 'CONNECT_SLOW'
+    | 'OPERATION_COMPLEX'
+    | 'OPERATION_UNCLEAR'
+    | 'OPERATION_SLOW'
+    | 'MAINTAIN_DIFFICULT'
+    | 'MAINTAIN_CLEANING'
+    | 'MAINTAIN_PARTS'
+    | 'ORDER_PAYMENT'
+    | 'ORDER_REFUND'
+    | 'ORDER_STATUS'
+    | 'ACCOUNT_LOGIN'
+    | 'ACCOUNT_SECURITY'
+    | 'OTHER_SUGGESTION'
+    | 'OTHER_UNKNOWN';
   content: string;
   contact?: string;
+}
+export interface SubProblem {
+  code: string;
+  problem: string;
+}
+export interface CategoryGroup {
+  category: string;
+  categoryName: string;
+  problems: SubProblem[];
+}
+export interface FeedbackTypesResponse {
+  categories: CategoryGroup[];
 }
 export interface UnbindDeviceRequest {
   deviceSn: string;
@@ -347,7 +376,7 @@ export interface UserProfileResponse {
   userId: number;
   nickname?: string;
   avatar?: string;
-  gender: string;
+  gender: number;
   birthday?: string;
   phone?: string;
   membership?: MembershipDTO;
@@ -421,13 +450,13 @@ export interface ApiResponseString {
   isSuccess: boolean;
 }
 export interface RoleItemDTO {
-  roleId: string;
+  roleId: number;
   name: string;
   shortDescription?: string;
   avatarUrl?: string;
   tags?: string;
   creator?: string;
-  gender?: string;
+  gender?: number;
   isActive: boolean;
   sortOrder: number;
 }
@@ -508,99 +537,28 @@ export interface NoticeItemDTO {
   noticeId: number;
   title: string;
   content: string;
-  type: string;
-  createdAt?: string;
+  type: number;
+  createdAt?: number;
 }
 export interface NoticesResponse {
   notices: NoticeItemDTO[];
   total: number;
 }
-export interface DeviceRuntimeInfo {
-  sn: string
-  cpu: CpuInfo
-  servo: ServoInfo[]
-  memory: number
-  serial: SerialInfo
-  volume: VolumeInfo
-  battery: BatteryInfo
-  network: NetworkInfo
-  version: VersionInfo
-  bluetooth: BluetoothInfo
-}
-
-/* ---------- CPU ---------- */
-export interface CpuInfo {
-  cores: CpuCore[]
-  total: number
-  average: number
-}
-
-export interface CpuCore {
-  id: number
-  usage: number
-}
-
-/* ---------- Servo ---------- */
-export interface ServoInfo {
-  id: number
-  angle: number
-  speed: number
-}
-
-/* ---------- Serial ---------- */
-export interface SerialInfo {
-  available: string[]
-  connected: string[]
-}
-
-/* ---------- Volume ---------- */
-export interface VolumeInfo {
-  max: number
-  current: number
-  percent: number
-}
-
-/* ---------- Battery ---------- */
-export interface BatteryInfo {
-  percent: number
-  charging: boolean
-}
-
-/* ---------- Network ---------- */
-export interface NetworkInfo {
-  status: 'online' | 'offline'
-  latency: number
-}
-
-/* ---------- Version ---------- */
-export interface VersionInfo {
-  code: number
-  name: string
-}
-
-/* ---------- Bluetooth ---------- */
-export interface BluetoothInfo {
-  name: string
-  engine: string
-  status: 'idle' | 'connected' | 'disconnected'
-  connectedDevices: number
-}
-
 export interface MyDeviceItemDTO {
-  deviceId: string;
+  deviceId: number;
   deviceSn: string;
   modelId: number;
   modelName?: string;
   userId?: number;
   status: number;
   statusText: string;
-  lastOnlineAt?: string;
+  lastOnlineAt?: number;
   firmwareVersion?: string;
-  deviceInfo: DeviceRuntimeInfo;
-  bindTime?: string;
-  createdAt: string;
-  updatedAt: string;
-  ptsRoleId: string;
+  deviceInfo: Record<string, object>;
+  bindTime?: number;
+  createdAt: number;
+  updatedAt: number;
+  ptsRoleId: number;
   ptsRoleName?: string;
   ptsRoleNameAlias?: string;
   defaultTone?: number;
@@ -616,7 +574,7 @@ export interface BannerItemDTO {
   noticeId: number;
   title: string;
   banner: string[];
-  createdAt?: string;
+  createdAt?: number;
 }
 export interface BannersResponse {
   banners: BannerItemDTO[];
@@ -643,7 +601,7 @@ export interface SetDevicePtsVoiceRequest {
   humor?: number;
 }
 export interface SetDevicePtsRoleRequest {
-  ptsRoleId: string;
+  ptsRoleId: number;
 }
 export interface SetDevicePtsRoleNameRequest {
   name: string;
@@ -675,7 +633,7 @@ export interface BindDeviceResponse {
   deviceId: number;
   deviceSn: string;
   modelId: number;
-  bindTime: string;
+  bindTime: number;
 }
 export interface ContractVO {
   contractId: string;
@@ -757,9 +715,11 @@ declare global {
       setDevicePtsVoice<
         Config extends Alova2MethodConfig<Record<string, string>> & {
           pathParams: {
-            deviceId: string;
+            deviceId: number;
           };
-
+          params: {
+            user: User;
+          };
           data: SetDevicePtsVoiceRequest;
         }
       >(
@@ -829,7 +789,10 @@ declare global {
       setDevicePtsRole<
         Config extends Alova2MethodConfig<Record<string, string>> & {
           pathParams: {
-            deviceId: string;
+            deviceId: number;
+          };
+          params: {
+            user: User;
           };
           data: SetDevicePtsRoleRequest;
         }
@@ -902,6 +865,9 @@ declare global {
           pathParams: {
             deviceId: number;
           };
+          params: {
+            user: User;
+          };
           data: SetDevicePtsRoleNameRequest;
         }
       >(
@@ -965,7 +931,9 @@ declare global {
        */
       unbindDevice<
         Config extends Alova2MethodConfig<UnbindDeviceResponse> & {
-
+          params: {
+            user: User;
+          };
           data: UnbindDeviceRequest;
         }
       >(
@@ -1030,7 +998,9 @@ declare global {
        */
       bindDevice<
         Config extends Alova2MethodConfig<BindDeviceResponse> & {
-
+          params: {
+            user: User;
+          };
           data: BindDeviceRequest;
         }
       >(
@@ -1107,7 +1077,9 @@ declare global {
        */
       getMyDevices<
         Config extends Alova2MethodConfig<MyDevicesResponse> & {
-
+          params: {
+            user: User;
+          };
         }
       >(
         config: Config
@@ -2353,7 +2325,9 @@ declare global {
        */
       createOrderAndPay<
         Config extends Alova2MethodConfig<PaymentInitResultVO> & {
-
+          params: {
+            user: User;
+          };
           data: CreateOrderAndPayRequest;
         }
       >(
@@ -2420,7 +2394,9 @@ declare global {
        */
       signContract<
         Config extends Alova2MethodConfig<ContractVO> & {
-
+          params: {
+            user: User;
+          };
           data: SignContractRequest;
         }
       >(
@@ -2485,7 +2461,9 @@ declare global {
        */
       cancelContract<
         Config extends Alova2MethodConfig<CancelContractVO> & {
-
+          params: {
+            user: User;
+          };
           data: CancelContractRequest;
         }
       >(
@@ -2556,9 +2534,13 @@ declare global {
        * ```
        */
       listMyOrders<
-        Config extends Alova2MethodConfig<MyOrdersResponse>
+        Config extends Alova2MethodConfig<MyOrdersResponse> & {
+          params: {
+            user: User;
+          };
+        }
       >(
-        config?: Config
+        config: Config
       ): Alova2Method<MyOrdersResponse, 'miniAppOrderController.listMyOrders', Config>;
     };
     miniAppUserController: {
@@ -2633,10 +2615,12 @@ declare global {
        */
       getCurrentUserProfile<
         Config extends Alova2MethodConfig<UserProfileResponse> & {
-
+          params: {
+            user: User;
+          };
         }
       >(
-        config?: Config
+        config: Config
       ): Alova2Method<UserProfileResponse, 'miniAppUserController.getCurrentUserProfile', Config>;
       /**
        * ---
@@ -2695,7 +2679,9 @@ declare global {
        */
       updateMyProfile<
         Config extends Alova2MethodConfig<null> & {
-
+          params: {
+            user: User;
+          };
           data: UpdateUserProfileRequest;
         }
       >(
@@ -2744,7 +2730,23 @@ declare global {
        * **RequestBody**
        * ```ts
        * type RequestBody = {
-       *   type: 'ORDER' | 'EXPERIENCE' | 'SUGGESTION' | 'ACCOUNT' | 'OTHER'
+       *   subType:
+       *     | 'CONNECT_UNABLE'
+       *     | 'CONNECT_UNSTABLE'
+       *     | 'CONNECT_SLOW'
+       *     | 'OPERATION_COMPLEX'
+       *     | 'OPERATION_UNCLEAR'
+       *     | 'OPERATION_SLOW'
+       *     | 'MAINTAIN_DIFFICULT'
+       *     | 'MAINTAIN_CLEANING'
+       *     | 'MAINTAIN_PARTS'
+       *     | 'ORDER_PAYMENT'
+       *     | 'ORDER_REFUND'
+       *     | 'ORDER_STATUS'
+       *     | 'ACCOUNT_LOGIN'
+       *     | 'ACCOUNT_SECURITY'
+       *     | 'OTHER_SUGGESTION'
+       *     | 'OTHER_UNKNOWN'
        *   content: string
        *   contact?: string
        * }
@@ -2763,12 +2765,41 @@ declare global {
        */
       submitFeedback<
         Config extends Alova2MethodConfig<SubmitFeedbackResponse> & {
-
           data: SubmitFeedbackRequest;
         }
       >(
-        config: Config
+        config?: Config
       ): Alova2Method<SubmitFeedbackResponse, 'miniAppFeedbackController.submitFeedback', Config>;
+      /**
+       * ---
+       *
+       * [GET]
+       *
+       * **path:** /v1/miniapp/feedback/types
+       *
+       * ---
+       *
+       * **Response**
+       * ```ts
+       * type Response = {
+       *   // [items] start
+       *   // [items] end
+       *   categories: Array<{
+       *     category: string
+       *     categoryName: string
+       *     // [items] start
+       *     // [items] end
+       *     problems: Array<{
+       *       code: string
+       *       problem: string
+       *     }>
+       *   }>
+       * }
+       * ```
+       */
+      getFeedbackTypes<Config extends Alova2MethodConfig<FeedbackTypesResponse>>(
+        config?: Config
+      ): Alova2Method<FeedbackTypesResponse, 'miniAppFeedbackController.getFeedbackTypes', Config>;
     };
     miniAppAuthController: {
       /**
@@ -3296,6 +3327,9 @@ declare global {
        */
       listRoles<
         Config extends Alova2MethodConfig<RolesResponse> & {
+          params: {
+            user: User;
+          };
         }
       >(
         config: Config
@@ -3366,6 +3400,7 @@ declare global {
       getUsageLogs<
         Config extends Alova2MethodConfig<PointsUsageLogsResponse> & {
           params: {
+            user: User;
             page?: number;
             size?: number;
             from?: number;
@@ -3373,7 +3408,7 @@ declare global {
           };
         }
       >(
-        config?: Config
+        config: Config
       ): Alova2Method<PointsUsageLogsResponse, 'miniAppPointsController.getUsageLogs', Config>;
       /**
        * ---
@@ -3422,7 +3457,11 @@ declare global {
        * ```
        */
       getSummary<
-        Config extends Alova2MethodConfig<PointsSummaryResponse>
+        Config extends Alova2MethodConfig<PointsSummaryResponse> & {
+          params: {
+            user: User;
+          };
+        }
       >(
         config: Config
       ): Alova2Method<PointsSummaryResponse, 'miniAppPointsController.getSummary', Config>;
@@ -3504,10 +3543,12 @@ declare global {
        */
       listPackages<
         Config extends Alova2MethodConfig<PackagesResponse> & {
-
+          params: {
+            user: User;
+          };
         }
       >(
-        config?: Config
+        config: Config
       ): Alova2Method<PackagesResponse, 'miniAppPackageController.listPackages', Config>;
     };
     miniAppNoticeController: {
@@ -3567,7 +3608,9 @@ declare global {
        */
       getNotices<
         Config extends Alova2MethodConfig<NoticesResponse> & {
-
+          params: {
+            user: User;
+          };
         }
       >(
         config: Config
@@ -3629,7 +3672,9 @@ declare global {
        */
       getBanners<
         Config extends Alova2MethodConfig<BannersResponse> & {
-
+          params: {
+            user: User;
+          };
         }
       >(
         config: Config

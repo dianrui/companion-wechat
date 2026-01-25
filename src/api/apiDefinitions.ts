@@ -69,5 +69,7 @@ export default {
   'storageAdminController.getDefaultConfig': ['GET', '/v1/admin/storage/configs/default'],
   'storageAdminController.getConfigByName': ['GET', '/v1/admin/storage/configs/by-name/{name}'],
   'storageAdminController.listApiToggles': ['GET', '/v1/admin/storage/api-toggles'],
-  'storageController.deleteFile': ['DELETE', '/v1/storage/files/**']
+  'storageController.deleteFile': ['DELETE', '/v1/storage/files/**'],
+  'miniAppFeedbackController.getFeedbackTypes': ['GET', '/v1/miniapp/feedback/types'],
+
 };
