@@ -66,7 +66,27 @@ export const useUserStore = defineStore('user', {
         this.loading = false
       }
     },
-
+    async login(phone: string, code: string) {
+      try {
+        this.loading = true
+        const res = await Apis.authController.login({
+          data: { contact: phone, code },
+        })
+        const { accessToken, refreshToken, expiresIn } = res
+        this.setToken(accessToken, refreshToken, expiresIn)
+        this.touristMode = false
+        await this.fetchUserInfo()
+        return res
+      }
+      catch (error) {
+        console.error('登录失败:', error)
+        this.logout()
+        throw error
+      }
+      finally {
+        this.loading = false
+      }
+    },
     /* ======================= 用户信息 ======================= */
 
     /**

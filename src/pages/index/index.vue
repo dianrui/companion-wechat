@@ -1,30 +1,43 @@
 <script setup lang="ts">
-import type { BannersResponse } from "@/api/globals";
-import { createGlobalLoadingMiddleware } from "@/api/core/middleware";
-import { parseLastOnlineAtToMs } from "@/utils";
+import type { BannersResponse } from '@/api/globals'
+import { createGlobalLoadingMiddleware } from '@/api/core/middleware'
+import { parseLastOnlineAtToMs } from '@/utils'
 
-const userStore = useUserStore();
+const userStore = useUserStore()
 
-const router = useRouter();
-const globalMessage = useGlobalMessage();
-const globalToast = useGlobalToast();
+const router = useRouter()
+const globalMessage = useGlobalMessage()
+const globalToast = useGlobalToast()
 definePage({
-  name: "home",
-  layout: "tabbar",
+  name: 'home',
+  layout: 'tabbar',
   style: {
-    navigationBarTitleText: "首页",
+    navigationBarTitleText: '首页',
   },
-});
+})
 // 响应式状态
 const { send: getBanners, data: bannersResponse } = useRequest(
   () => Apis.miniAppNoticeController.getBanners({}),
   {
     immediate: false,
     onSuccess(res: BannersResponse) {
-      console.log("banners", res);
+      console.log('banners', res)
     },
   },
-);
+)
+// #ifdef APP-PLUS
+plus.android.requestPermissions(
+  [
+    'android.permission.BLUETOOTH_SCAN',
+    'android.permission.BLUETOOTH_CONNECT',
+    'android.permission.ACCESS_FINE_LOCATION',
+  ],
+  (e) => {
+    console.log('权限申请结果', e)
+  },
+)
+// #endif
+
 const {
   send,
   data: myDevicesResponse,
@@ -34,38 +47,40 @@ const {
   immediate: false,
   middleware: createGlobalLoadingMiddleware({
     delay: 500,
-    loadingText: "正在获取设备...",
+    loadingText: '正在获取设备...',
   }),
-});
+})
 
 onShow(() => {
-  console.log("onShow", "首页");
-  getBanners();
+  console.log('onShow', '首页')
+  getBanners()
 
   // Only fetch devices when authenticated; some states may have token but it's expired/invalid.
   if (userStore.isAuthenticated) {
-    send();
+    send()
   }
-});
+})
 function isOnline(lastOnlineAt?: string | number): boolean {
-  const lastMs = parseLastOnlineAtToMs(lastOnlineAt ?? null);
-  if (lastMs == null) return false;
-  return Date.now() - lastMs <= 2 * 60 * 1000;
+  const lastMs = parseLastOnlineAtToMs(lastOnlineAt ?? null)
+  if (lastMs == null)
+    return false
+  return Date.now() - lastMs <= 2 * 60 * 1000
 }
 
-const selectedDeviceIndex = ref(0);
+const selectedDeviceIndex = ref(0)
 
 // Not authenticated: show a demo device so users can browse the UI without logging in.
 const uiDevices = computed<any[]>(() => {
-  const devices = myDevicesResponse.value?.devices || [];
-  if (userStore.isAuthenticated) return devices;
+  const devices = myDevicesResponse.value?.devices || []
+  if (userStore.isAuthenticated)
+    return devices
 
   return [
     {
-      deviceSn: "DEMO-0001",
-      ptsRoleNameAlias: "演示设备，仅供体验",
-      ptsRoleName: "星雅",
-      modelName: "演示设备",
+      deviceSn: 'DEMO-0001',
+      ptsRoleNameAlias: '演示设备，仅供体验',
+      ptsRoleName: '星雅',
+      modelName: '演示设备',
       updatedAt: 0,
       deviceInfo: {
         volume: { percent: 35 },
@@ -73,122 +88,126 @@ const uiDevices = computed<any[]>(() => {
       },
       isDemo: true,
     },
-  ];
-});
+  ]
+})
 const selectedDevice = computed(() => {
-  return uiDevices.value[selectedDeviceIndex.value] || null;
-});
-const unbinding = ref(false);
+  return uiDevices.value[selectedDeviceIndex.value] || null
+})
+const unbinding = ref(false)
 
 onSuccess((res) => {
-  const devices = res.data.devices || [];
-  userStore.setMyDevices(devices);
+  const devices = res.data.devices || []
+  userStore.setMyDevices(devices)
 
   if (devices.length === 0) {
-    selectedDeviceIndex.value = 0;
-    userStore.currentDevice = null;
-    return;
+    selectedDeviceIndex.value = 0
+    userStore.currentDevice = null
+    return
   }
 
   if (selectedDeviceIndex.value >= devices.length) {
-    selectedDeviceIndex.value = devices.length - 1;
+    selectedDeviceIndex.value = devices.length - 1
   }
 
-  const current = devices[selectedDeviceIndex.value];
+  const current = devices[selectedDeviceIndex.value]
   if (current) {
-    userStore.setCurrentDevice(current);
+    userStore.setCurrentDevice(current)
   }
-});
+})
 
 watch(
   () => uiDevices.value.length,
   (len) => {
     if (len === 0) {
-      selectedDeviceIndex.value = 0;
-      return;
+      selectedDeviceIndex.value = 0
+      return
     }
     if (selectedDeviceIndex.value >= len) {
-      selectedDeviceIndex.value = len - 1;
+      selectedDeviceIndex.value = len - 1
     }
   },
-);
+)
 
 const checked = computed(() => {
-  const device = selectedDevice.value;
-  return isOnline(device?.updatedAt);
-});
+  const device = selectedDevice.value
+  return isOnline(device?.updatedAt)
+})
 
 function navigateTo(name: string) {
   router.push({
     name,
-  });
+  })
 }
 function toDeviceTab() {
-  userStore.currentDevice = selectedDevice.value;
-  router.pushTab({ name: "device" });
+  userStore.currentDevice = selectedDevice.value
+  router.pushTab({ name: 'device' })
 }
 
 async function handleUnbindSelectedDevice() {
   if (!userStore.isAuthenticated) {
-    return;
+    return
   }
 
-  const device = selectedDevice.value;
+  const device = selectedDevice.value
   if (!device?.deviceSn) {
-    globalToast.error("暂无可解绑设备");
-    return;
+    globalToast.error('暂无可解绑设备')
+    return
   }
 
   const confirmed = await new Promise<boolean>((resolve) => {
     globalMessage.confirm({
-      title: "解绑设备",
-      msg: "确定要解绑当前设备吗？",
-      confirmButtonText: "解绑",
-      cancelButtonText: "取消",
-      success: (res) => resolve(res.action === "confirm"),
+      title: '解绑设备',
+      msg: '确定要解绑当前设备吗？',
+      confirmButtonText: '解绑',
+      cancelButtonText: '取消',
+      success: res => resolve(res.action === 'confirm'),
       fail: () => resolve(false),
-    });
-  });
+    })
+  })
 
   if (!confirmed) {
-    return;
+    return
   }
 
   if (unbinding.value) {
-    return;
+    return
   }
 
-  unbinding.value = true;
+  unbinding.value = true
   try {
     await Apis.miniAppDeviceController.unbindDevice({
       data: { deviceSn: device.deviceSn },
-    });
-    globalToast.success("解绑成功");
+    })
+    globalToast.success('解绑成功')
     // 解绑成功后刷新“我的绑定设备”
     try {
-      await send();
-    } catch {
-      globalToast.error("设备列表刷新失败，请下拉刷新或重新进入页面");
+      await send()
     }
-  } catch (error: any) {
-    globalToast.error(error?.message || "解绑失败");
-  } finally {
-    unbinding.value = false;
+    catch {
+      globalToast.error('设备列表刷新失败，请下拉刷新或重新进入页面')
+    }
+  }
+  catch (error: any) {
+    globalToast.error(error?.message || '解绑失败')
+  }
+  finally {
+    unbinding.value = false
   }
 }
 
 const banners = computed(() =>
   bannersResponse.value?.banners ? [...bannersResponse.value.banners] : [],
-);
-const swiperKey = ref(0);
+)
+const swiperKey = ref(0)
 
 watch(
   () => bannersResponse.value?.banners,
   (val) => {
-    if (val?.length) swiperKey.value++;
+    if (val?.length)
+      swiperKey.value++
   },
   { deep: true },
-);
+)
 </script>
 
 <template>
@@ -221,10 +240,10 @@ watch(
     <!-- 原生 swiper -->
     <view class="grad-card">
       <swiper
+        :key="swiperKey"
         class="my-swiper"
         indicator-dots
         autoplay
-        :key="swiperKey"
         :interval="3000"
         :duration="500"
       >
@@ -266,7 +285,7 @@ watch(
     <wd-gap />
     <wd-card
       v-if="
-      true
+        true
       "
       custom-style="background-color:#31436F;padding:12px;width:85%;"
     >
@@ -298,9 +317,9 @@ watch(
             >
               <wd-text
                 :text="
-                  selectedDevice?.ptsRoleNameAlias ||
-                  selectedDevice?.ptsRoleName ||
-                  '默认'
+                  selectedDevice?.ptsRoleNameAlias
+                    || selectedDevice?.ptsRoleName
+                    || '默认'
                 "
                 size="large"
                 custom-style="color:white"

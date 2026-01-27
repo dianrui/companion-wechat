@@ -7,8 +7,6 @@ import UniHelperManifest from '@uni-helper/vite-plugin-uni-manifest'
 import UniHelperPages from '@uni-helper/vite-plugin-uni-pages'
 import Optimization from '@uni-ku/bundle-optimizer'
 import UniKuRoot from '@uni-ku/root'
-import { UniEchartsResolver } from 'uni-echarts/resolver'
-import { UniEcharts } from 'uni-echarts/vite'
 import UnoCSS from 'unocss/vite'
 import AutoImport from 'unplugin-auto-import/vite'
 import { defineConfig } from 'vite'
@@ -37,7 +35,7 @@ export default defineConfig({
     UniHelperLayouts(),
     // https://github.com/uni-helper/vite-plugin-uni-components
     UniHelperComponents({
-      resolvers: [WotResolver(), UniEchartsResolver()],
+      resolvers: [WotResolver()],
       dts: 'src/components.d.ts',
       dirs: ['src/components', 'src/business'],
       directoryAsNamespace: true,
@@ -45,7 +43,6 @@ export default defineConfig({
     // https://github.com/uni-ku/root
     UniKuRoot(),
     // https://uni-echarts.xiaohe.ink
-    UniEcharts(),
     // https://uni-helper.cn/plugin-uni
     Uni(),
     // https://github.com/uni-ku/bundle-optimizer

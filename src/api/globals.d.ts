@@ -3263,7 +3263,7 @@ declare global {
           };
         }
       >(
-        config: Config
+        config?: Config
       ): Alova2Method<ApiResponseMapStringObject, 'authController.getCaptcha', Config>;
     };
     miniAppRoleController: {

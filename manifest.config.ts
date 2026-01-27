@@ -11,7 +11,7 @@ import { defineManifestConfig } from '@uni-helper/vite-plugin-uni-manifest'
 
 export default defineManifestConfig({
   'name': 'wot-starter',
-  'appid': '__UNI__1208592',
+  'appid': '__UNI__70FA8B1',
   'description': '',
   'versionName': '1.0.0',
   'versionCode': '100',
@@ -28,7 +28,13 @@ export default defineManifestConfig({
       delay: 0,
     },
     /* 模块配置 */
-    modules: {},
+    modules: {
+      Bluetooth: {},
+      OAuth: {},
+      Device: {},
+      Network: {},
+    },
+
     /* 应用发布信息 */
     distribute: {
       /* android打包配置 */
@@ -49,6 +55,12 @@ export default defineManifestConfig({
           '<uses-permission android:name="android.permission.FLASHLIGHT"/>',
           '<uses-feature android:name="android.hardware.camera"/>',
           '<uses-permission android:name="android.permission.WRITE_SETTINGS"/>',
+          '<uses-permission android:name="android.permission.BLUETOOTH"/>',
+          '<uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>',
+          '<uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>',
+          '<uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>',
+          '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>',
+          '<uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>',
         ],
       },
       /* ios打包配置 */

@@ -267,6 +267,6 @@ export const useBleStore = defineStore('ble', () => {
     provisionWifi,
     hasNetwork,
     refreshNetworkStatus,
-    currentNetworkStatus
+    currentNetworkStatus,
   }
 })
