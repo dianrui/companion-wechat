@@ -110,6 +110,8 @@ declare global {
   const onUnmounted: typeof import('vue')['onUnmounted']
   const onUpdated: typeof import('vue')['onUpdated']
   const onWatcherCleanup: typeof import('vue')['onWatcherCleanup']
+  const parseApiTimeToMs: typeof import('./utils/index')['parseApiTimeToMs']
+  const parseLastOnlineAtToMs: typeof import('./utils/index')['parseLastOnlineAtToMs']
   const pausableWatch: typeof import('@vueuse/core')['pausableWatch']
   const persistPlugin: typeof import('./store/persist')['persistPlugin']
   const provide: typeof import('vue')['provide']
@@ -466,6 +468,8 @@ declare module 'vue' {
     readonly onUnload: UnwrapRef<typeof import('@dcloudio/uni-app')['onUnload']>
     readonly onUnmounted: UnwrapRef<typeof import('vue')['onUnmounted']>
     readonly onUpdated: UnwrapRef<typeof import('vue')['onUpdated']>
+    readonly parseApiTimeToMs: UnwrapRef<typeof import('./utils/index')['parseApiTimeToMs']>
+    readonly parseLastOnlineAtToMs: UnwrapRef<typeof import('./utils/index')['parseLastOnlineAtToMs']>
     readonly pausableWatch: UnwrapRef<typeof import('@vueuse/core')['pausableWatch']>
     readonly persistPlugin: UnwrapRef<typeof import('./store/persist')['persistPlugin']>
     readonly provide: UnwrapRef<typeof import('vue')['provide']>

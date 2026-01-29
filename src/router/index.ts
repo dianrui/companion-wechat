@@ -38,7 +38,7 @@ router.beforeEach((to, from, next) => {
     return new Promise<void>((resolve, reject) => {
       showConfirm({
         title: '请先登录',
-        msg: '是要登录，才能使用完整功能',
+        msg: '',
         confirmButtonText: '去登陆',
         cancelButtonText: '取消',
         success() {

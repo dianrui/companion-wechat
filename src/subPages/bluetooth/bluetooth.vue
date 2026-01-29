@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useBleStore } from "@/store/useBleStore";
 import { useMessage } from "wot-design-uni";
+import { parseLastOnlineAtToMs } from "@/utils";
 
 definePage({
   name: "bluetooth",
@@ -78,6 +79,7 @@ const boundDevices = ref<
     bluetoothMac?: string;
     cloudNetworkConnected?: boolean;
     cloudNetworkSsid?: string;
+    lastOnlineAt?: string | number;
   }>
 >([]);
 
@@ -85,9 +87,56 @@ function normalizeMac(mac: string) {
   return mac.toLowerCase().replace(/[:\\-]/g, "");
 }
 
+function normalizeDeviceKey(id: string) {
+  // WeChat may return MAC with ":" or "-" and with different casing.
+  // Normalize so BLE snapshot updates always hit the same cache key.
+  return id.toLowerCase().replace(/[:\\-]/g, "");
+}
+
+// Cache network status read from the device via BLE (`network.status.get`).
+// This is used to refresh the card display without waiting for backend sync.
+const bleNetworkSnapshotByDeviceKey = reactive<
+  Record<string, { connected: boolean; ssid?: string | null; fetchedAtMs: number }>
+>({});
+
+function isOnlineWithinSeconds(
+  lastOnlineAt?: string | number | null,
+  thresholdSeconds = 120,
+) {
+  const lastMs = parseLastOnlineAtToMs(lastOnlineAt ?? null);
+  if (lastMs == null) return false;
+  return Date.now() - lastMs <= thresholdSeconds * 1000;
+}
+
+function getRecentBleSnapshot(deviceId: string, ttlMs = 2 * 60 * 1000) {
+  const key = normalizeDeviceKey(deviceId);
+  const snap = bleNetworkSnapshotByDeviceKey[key];
+  if (!snap) return null;
+  if (Date.now() - snap.fetchedAtMs > ttlMs) return null;
+  return snap;
+}
+
+function setBleSnapshot(
+  deviceId: string,
+  status: { connected: boolean; ssid?: string | null },
+) {
+  const key = normalizeDeviceKey(deviceId);
+  bleNetworkSnapshotByDeviceKey[key] = {
+    connected: status.connected === true,
+    ssid: typeof status.ssid === "string" ? status.ssid : status.ssid ?? null,
+    fetchedAtMs: Date.now(),
+  };
+}
+
+async function refreshBleSnapshot(deviceId: string) {
+  const status = await bleStore.refreshNetworkStatus();
+  setBleSnapshot(deviceId, status as any);
+  return status as any;
+}
+
 /**
  * Device may return SSID as an escaped UTF-8 byte string like "\\xE7\\x9D\\xBF".
- * Only decode for UI display; always pass the original SSID back to the SDK.
+ * Decode for UI display only.
  */
 function decodeSsidForDisplay(ssid: string | null | undefined) {
   if (!ssid) return "";
@@ -138,6 +187,93 @@ function decodeSsidForDisplay(ssid: string | null | undefined) {
   }
 }
 
+/**
+ * Mini-program -> Bot Wi-Fi provisioning compatibility:
+ *
+ * - Bot currently connects via a root shell command like:
+ *   `cmd wifi connect-network "$ssid" wpa2 "$password"`
+ * - Some Bot builds write that command using a byte-oriented method, which corrupts non-ASCII chars.
+ * - Also, Android `cmd wifi connect-network` does NOT interpret "\\xNN" sequences as escapes.
+ *
+ * Workaround (no Bot upgrade):
+ * Send an ASCII-only SSID/password expression that the shell expands to UTF-8 bytes:
+ *   $(printf '%b' '\xE7\x9D\xBF...')
+ */
+function encodeTextUtf8(text: string): Uint8Array {
+  // WeChat base library may or may not provide TextEncoder; keep a small polyfill.
+  // @ts-expect-error - runtime global.
+  if (typeof TextEncoder !== "undefined") {
+    // @ts-expect-error - runtime global.
+    return new TextEncoder().encode(text);
+  }
+
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    let charCode = text.charCodeAt(i);
+    if (charCode < 0x80) {
+      bytes.push(charCode);
+    } else if (charCode < 0x800) {
+      bytes.push(0xc0 | (charCode >> 6));
+      bytes.push(0x80 | (charCode & 0x3f));
+    } else if (charCode < 0xd800 || charCode >= 0xe000) {
+      bytes.push(0xe0 | (charCode >> 12));
+      bytes.push(0x80 | ((charCode >> 6) & 0x3f));
+      bytes.push(0x80 | (charCode & 0x3f));
+    } else {
+      // Surrogate pair
+      i++;
+      const low = text.charCodeAt(i);
+      const codePoint =
+        0x10000 + (((charCode & 0x3ff) << 10) | (low & 0x3ff));
+      bytes.push(0xf0 | (codePoint >> 18));
+      bytes.push(0x80 | ((codePoint >> 12) & 0x3f));
+      bytes.push(0x80 | ((codePoint >> 6) & 0x3f));
+      bytes.push(0x80 | (codePoint & 0x3f));
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+function parseIwEscapedSsidToBytes(ssid: string): number[] {
+  const bytes: number[] = [];
+  for (let i = 0; i < ssid.length; ) {
+    if (ssid[i] === "\\" && ssid[i + 1] === "x" && i + 3 < ssid.length) {
+      const hex = ssid.slice(i + 2, i + 4);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        bytes.push(Number.parseInt(hex, 16));
+        i += 4;
+        continue;
+      }
+    }
+    const code = ssid.charCodeAt(i);
+    // For safety: if non-ASCII sneaks in, encode to UTF-8 bytes.
+    if (code > 0x7f) {
+      const rest = ssid.slice(i);
+      bytes.push(...Array.from(encodeTextUtf8(rest)));
+      break;
+    }
+    bytes.push(code & 0xff);
+    i += 1;
+  }
+  return bytes;
+}
+
+function toShellPrintfBytesExpr(bytes: number[]) {
+  let escaped = "";
+  for (const b of bytes) escaped += `\\x${b.toString(16).padStart(2, "0")}`;
+  // ASCII-only; expanded by the device shell to UTF-8 bytes.
+  return `$(printf '%b' '${escaped}')`;
+}
+
+function toBotWifiArg(value: string) {
+  // Always use the ASCII-only expansion form to avoid Bot-side encoding corruption and shell expansion issues.
+  // If `value` is already in iw-style "\\xNN" form, parse it directly.
+  const bytes = /\\x[0-9a-fA-F]{2}/.test(value)
+    ? parseIwEscapedSsidToBytes(value)
+    : Array.from(encodeTextUtf8(value));
+  return toShellPrintfBytesExpr(bytes);
+}
+
 async function loadBoundDevices() {
   try {
     const res = await Apis.miniAppDeviceController.getMyDevices({});
@@ -160,6 +296,7 @@ async function loadBoundDevices() {
         bluetoothMac,
         cloudNetworkConnected,
         cloudNetworkSsid,
+        lastOnlineAt: (device as any).lastOnlineAt,
       };
     });
   } catch (error: any) {
@@ -185,6 +322,23 @@ const deviceList = computed(() => {
       boundDeviceSn = boundDevice.deviceSn;
     }
 
+    // Display network status:
+    // 1) Prefer the latest status fetched via BLE.
+    // 2) Otherwise fallback to backend snapshot, but if device is offline for >2min and has an SSID,
+    //    show it as "not connected (last SSID)".
+    const bleSnap = getRecentBleSnapshot(device.deviceId);
+    const onlineRecently = isOnlineWithinSeconds(boundDevice?.lastOnlineAt, 120);
+
+    const backendSsid = boundDevice?.cloudNetworkSsid;
+    const backendConnected = boundDevice?.cloudNetworkConnected === true;
+
+    const cloudNetworkSsid = bleSnap ? (bleSnap.ssid ?? undefined) : backendSsid;
+    const cloudNetworkConnected = bleSnap
+      ? bleSnap.connected === true
+      : onlineRecently
+        ? backendConnected
+        : false;
+
     return {
       ...device,
       connected:
@@ -192,8 +346,8 @@ const deviceList = computed(() => {
         bleStore.connectedDevice?.deviceId === device.deviceId,
       bound: isBound,
       deviceSn: boundDeviceSn,
-      cloudNetworkConnected: boundDevice?.cloudNetworkConnected === true,
-      cloudNetworkSsid: boundDevice?.cloudNetworkSsid,
+      cloudNetworkConnected,
+      cloudNetworkSsid,
       isDemo: false,
     };
   });
@@ -201,7 +355,7 @@ const deviceList = computed(() => {
   if (!isAuthenticated.value) {
     const demoDevice = {
       deviceId: "demo-device",
-      name: "演示设备",
+      name: "演示设备，仅供体验",
       connected: false,
       bound: true,
       deviceSn: "DEMO-0001",
@@ -714,6 +868,11 @@ async function bindDevice(deviceId: string) {
         bluetoothMac: deviceId,
       });
     }
+
+    // Refresh network status from device via BLE to update card display immediately.
+    try {
+      await refreshBleSnapshot(deviceId);
+    } catch {}
   } catch (error: any) {
     throw error;
   } finally {
@@ -745,7 +904,7 @@ async function handleClickNetworkStatus(item: any) {
         let status: any = null;
         try {
           globalLoading.loading("获取网络状态...");
-          status = await bleStore.refreshNetworkStatus();
+          status = await refreshBleSnapshot(item.deviceId);
         } finally {
           globalLoading.close();
         }
@@ -799,7 +958,10 @@ async function handleClickConnectNetwork(item: any) {
       let provisionError: any = null;
       try {
         globalLoading.loading("设备联网中...");
-        await bleStore.provisionWifi(ssid, password);
+        // Compat with Bot's root-shell connection implementation: pass ASCII-only expansion args.
+        const ssidForConnect = toBotWifiArg(ssid);
+        const passwordForConnect = toBotWifiArg(password);
+        await bleStore.provisionWifi(ssidForConnect, passwordForConnect);
       } catch (e: any) {
         provisionError = e;
       } finally {
@@ -809,8 +971,8 @@ async function handleClickConnectNetwork(item: any) {
       let networkConnected = false;
       try {
         globalLoading.loading("检测网络中...");
-        const { connected } = await bleStore.refreshNetworkStatus();
-        networkConnected = connected;
+        const status = await refreshBleSnapshot(item.deviceId);
+        networkConnected = status?.connected === true;
       } catch {
       } finally {
         globalLoading.close();
@@ -830,33 +992,6 @@ async function handleClickConnectNetwork(item: any) {
       if (isAuthenticated.value) {
         userStore.fetchUserInfo();
         await loadBoundDevices();
-      }
-
-      const isBound = boundDevices.value.some((bd) => {
-        if (bd.bluetoothMac) {
-          return normalizeMac(bd.bluetoothMac) === normalizeMac(item.deviceId);
-        }
-        return bd.deviceSn === item.deviceId;
-      });
-      if (!isBound) {
-        const shouldBind = await new Promise<boolean>((resolve) => {
-          globalMessage.confirm({
-            title: "绑定设备",
-            msg: "设备未绑定，是否立即绑定？",
-            confirmButtonText: "是",
-            cancelButtonText: "否",
-            success: (res) => resolve(res.action === "confirm"),
-            fail: () => resolve(false),
-          });
-        });
-        if (shouldBind) {
-          try {
-            await bindDevice(item.deviceId);
-            pushToast({ type: "success", msg: "绑定成功" });
-          } catch (e: any) {
-            pushToast({ type: "error", msg: e?.message || "绑定失败" });
-          }
-        }
       }
     },
   );
@@ -1027,6 +1162,7 @@ function closeOtaPopup() {
         v-for="item in deviceList"
         :key="item.deviceId"
         class="gradient-border"
+        :class="{ 'demo-border': item.isDemo }"
       >
         <view
           style="
@@ -1035,6 +1171,7 @@ function closeOtaPopup() {
             background-color: #2c3d68;
             border-radius: 12rpx;
           "
+          :class="{ 'demo-inner': item.isDemo }"
         >
           <view
             style="
@@ -1057,7 +1194,10 @@ function closeOtaPopup() {
               <text v-if="item.bound && item.deviceSn" class="device-sn">
                 {{ item.deviceSn }}
               </text>
-              <view v-if="item.bound" class="device-network">
+              <view
+                v-if="item.bound || item.cloudNetworkConnected || item.cloudNetworkSsid"
+                class="device-network"
+              >
                 <app-icon
                   :name="
                     item.cloudNetworkConnected
@@ -1076,7 +1216,9 @@ function closeOtaPopup() {
                       ? item.cloudNetworkSsid
                         ? decodeSsidForDisplay(item.cloudNetworkSsid)
                         : "未知WiFi"
-                      : "未连接"
+                      : item.cloudNetworkSsid
+                        ? `未连接，最后连接wifi ${decodeSsidForDisplay(item.cloudNetworkSsid)}`
+                        : "未连接"
                   }}
                 </text>
               </view>
@@ -1366,6 +1508,14 @@ function closeOtaPopup() {
   border-radius: 12rpx;
   overflow: hidden;
   margin-bottom: 24rpx; /* 卡片之间的间距 */
+}
+.demo-border {
+  /* Demo device: use a different border gradient to make it clearly distinct. */
+  background-image: linear-gradient(90deg, #22c55e 0%, #3b82f6 100%);
+}
+.demo-inner {
+  /* Slightly different fill to match the demo border. */
+  background-color: #213356;
 }
 .gradient-border:last-child {
   margin-bottom: 0; /* 最后一个卡片不需要底部间距 */

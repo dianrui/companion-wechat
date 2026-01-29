@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { CategoryGroup, SubProblem } from '@/api/globals'
 import { ref } from 'vue'
 
 definePage({
@@ -7,11 +8,10 @@ definePage({
 })
 
 const globalToast = useGlobalToast()
-const types = ['ORDER', 'SUGGESTION', 'ACCOUNT', 'EXPERIENCE', 'OTHER']
 const selectedIndex = ref(-1)
 const feedbackContent = ref('') // 补充缺少的 ref 定义
 const contact = ref('') // 补充缺少的 ref 定义
-
+const showProblems = ref(false)
 const { send, loading, data, error } = useRequest(
   form =>
     Apis.miniAppFeedbackController.submitFeedback({
@@ -21,7 +21,64 @@ const { send, loading, data, error } = useRequest(
     immediate: false,
   },
 )
+const { data: feedbackTypes } = useRequest(
+  () => Apis.miniAppFeedbackController.getFeedbackTypes(),
+  {
+    immediate: true,
+    onSuccess(res: any) {
+      console.log('获取反馈类型成功', res)
+    },
+    onError(err: any) {
+      console.error('获取反馈类型失败', err)
+    },
+  },
+)
+
+function handleClickLeft() {
+  uni.navigateBack()
+}
+
+function select(index: number) {
+  selectedIndex.value = index
+  showProblems.value = true
+}
+const currentCat = computed<CategoryGroup | null>(() => {
+  if (selectedIndex.value === -1) {
+    return null
+  }
+  return feedbackTypes.value.categories[selectedIndex.value]
+})
+const currentActions = computed(() => {
+  const actions: Array<{ name: string, value: string }> = []
+  if (currentCat.value) {
+    actions.push(...currentCat.value.problems.map((item: SubProblem) => ({
+      name: item.problem,
+      value: item.code,
+    })))
+  }
+  return actions
+})
+const currentProblem = ref()
+function selectProblem({ item, index }) {
+  console.log('选择的问题类型：', item, index)
+  currentProblem.value = item
+}
+
 function submit() {
+  if (!currentCat.value) {
+    uni.showToast({
+      title: '请选择类型',
+      icon: 'error',
+    })
+    return
+  }
+  if (!currentProblem.value) {
+    uni.showToast({
+      title: '请选择具体问题',
+      icon: 'error',
+    })
+    return
+  }
   if (!feedbackContent.value) {
     uni.showToast({
       title: '请填写反馈内容',
@@ -29,8 +86,10 @@ function submit() {
     })
     return
   }
+
   send({
-    type: types[selectedIndex.value] || 'OTHER',
+    type: currentCat.value?.category,
+    subType: currentProblem.value.value,
     content: feedbackContent.value,
     contact: contact.value,
   }).then(() => {
@@ -39,14 +98,6 @@ function submit() {
       uni.navigateBack()
     }, 1500)
   })
-}
-
-function handleClickLeft() {
-  uni.navigateBack()
-}
-
-function select(index: number) {
-  selectedIndex.value = index
 }
 </script>
 
@@ -72,131 +123,44 @@ function select(index: number) {
 
     <scroll-view scroll-y class="scroll-wrapper" enable-back-to-top>
       <view class="content">
-        <wd-gap />
-        <view style="width: 80%">
-          <text style="color: #ffffff; font-size: 36rpx">
-            猜你想问
-          </text>
-        </view>
-        <wd-gap />
-
-        <wd-card
-          custom-style="width: 80%;background-image: linear-gradient(90deg, #31436F 0%, #24345F 100%);padding:30rpx"
-        >
-          <view
-            style="
-              justify-content: space-between;
-              align-items: center;
-              display: flex;
-              color: #ffffff;
-            "
-          >
-            <text style="color: #ffffff; font-size: 30rpx">
-              设备连接问题
-            </text>
-            <image style="width: 7px; height: 14px" src="@/static/icon-arrow-right.png" mode="aspectFill" />
-          </view>
-        </wd-card>
-        <wd-gap />
-        <wd-card
-          custom-style="width: 80%;background-image: linear-gradient(90deg, #31436F 0%, #24345F 100%);padding:30rpx"
-        >
-          <view
-            style="
-              justify-content: space-between;
-              align-items: center;
-              display: flex;
-              color: #ffffff;
-            "
-          >
-            <text style="color: #ffffff; font-size: 30rpx">
-              设备操作问题
-            </text>
-            <image style="width: 7px; height: 14px" src="@/static/icon-arrow-right.png" mode="aspectFill" />
-          </view>
-        </wd-card>
-        <wd-gap />
-        <wd-card
-          custom-style="width: 80%;background-image: linear-gradient(90deg, #31436F 0%, #24345F 100%);padding:30rpx"
-        >
-          <view
-            style="
-              justify-content: space-between;
-              align-items: center;
-              display: flex;
-              color: #ffffff;
-            "
-          >
-            <text style="color: #ffffff; font-size: 30rpx">
-              设备保养问题
-            </text>
-            <image style="width: 7px; height: 14px" src="@/static/icon-arrow-right.png" mode="aspectFill" />
-          </view>
-          <wd-gap height="8rpx" />
-          <view class="divider" />
-          <wd-gap height="8rpx" />
-          <text style="color: #ffffff; font-size: 24rpx">
-            设备保养清洁
-          </text>
-          <wd-gap height="12rpx" />
-          <text style="color: #657db3; font-size: 20rpx">
-            是非成败转头空，青山依旧在，惯看秋月春风。一壶浊酒喜相逢，古今多少事，滚滚长江东逝水，浪花淘尽英雄。
-            几度夕阳红。白发渔樵江渚上，都付笑谈中。
-          </text>
-          <wd-gap height="12rpx" />
-          <text style="color: #ffffff; font-size: 24rpx">
-            设备日常养护
-          </text>
-        </wd-card>
-
         <view style="width: 80%; margin-top: 20rpx">
           <text style="color: #ffffff; font-size: 36rpx">
             类型选择
           </text>
         </view>
         <wd-gap />
+
         <view class="card-container">
-          <view :class="selectedIndex === 0 ? 'card-normal active' : 'card-normal'" @click="select(0)">
+          <view
+            v-for="(item, index) in feedbackTypes.categories" :key="index"
+            :class="selectedIndex === index ? 'card-normal active' : 'card-normal'" @click="select(index)"
+          >
             <text class="card-text">
-              订单
-            </text>
-          </view>
-          <view :class="selectedIndex === 1 ? 'card-normal active' : 'card-normal'" @click="select(1)">
-            <text class="card-text">
-              功能建议
-            </text>
-          </view>
-          <view :class="selectedIndex === 2 ? 'card-normal active' : 'card-normal'" @click="select(2)">
-            <text class="card-text">
-              账号问题
+              {{ item.categoryName }}
             </text>
           </view>
         </view>
         <wd-gap />
-        <view class="card-container">
-          <view :class="selectedIndex === 3 ? 'card-normal active' : 'card-normal'" @click="select(3)">
-            <text class="card-text">
-              体验问题
-            </text>
-          </view>
-          <view :class="selectedIndex === 4 ? 'card-normal active' : 'card-normal'" @click="select(4)">
-            <text class="card-text">
-              其他
-            </text>
-          </view>
+        <wd-card
+          custom-style="width: 82%;background-image: linear-gradient(90deg, #31436F 0%, #24345F 100%);padding:30rpx"
+        >
           <view
             style="
-              padding: 24rpx;
-              margin: 0;
-              flex: 1;
-              background-color: transparent;
-              border-radius: 16rpx;
+              justify-content: space-between;
+              align-items: center;
+              display: flex;
+              color: #ffffff;
             "
           >
-            <text class="card-text" />
+            <text style="color: #ffffff; font-size: 30rpx">
+              {{ currentProblem?.name || '请选择具体问题' }}
+            </text>
+            <image
+              v-if="false" style="width: 7px; height: 14px" src="@/static/icon-arrow-right.png"
+              mode="aspectFill"
+            />
           </view>
-        </view>
-
+        </wd-card>
         <wd-gap />
         <view style="width: 80%">
           <text style="color: #ffffff; font-size: 36rpx">
@@ -207,8 +171,8 @@ function select(index: number) {
         <view style="width: 90%">
           <view class="textarea-wrap">
             <textarea
-              v-model="feedbackContent" class="custom-textarea" placeholder="请填写评价" placeholder-style="color:#999;"
-              auto-height :show-confirm-bar="true" :clearable="true" :maxlength="300"
+              v-model="feedbackContent" class="custom-textarea" placeholder="请填写评价"
+              placeholder-style="color:#999;" auto-height :show-confirm-bar="true" :clearable="true" :maxlength="300"
             />
           </view>
         </view>
@@ -238,19 +202,22 @@ function select(index: number) {
         <view
           style="
             background-image: linear-gradient(90deg, #8048ff 0%, #ff9ab1 100%);
-            padding: 12rpx 24rpx;
+            padding: 20rpx 24rpx;
             border-radius: 12rpx;
             text-align: center;
             width: 40%;
             color: white;
             margin-bottom: 60rpx; /* 底部留白，防止到底部很难点 */
-          "
-          @click="submit"
+          " @click="submit"
         >
           提交
         </view>
       </view>
     </scroll-view>
+    <wd-action-sheet
+      v-model="showProblems" :actions="currentActions" @close="showProblems = false"
+      @select="selectProblem"
+    />
   </view>
 </template>
 
@@ -358,9 +325,9 @@ function select(index: number) {
 .card-container {
   width: 90%;
   display: flex;
-  flex-direction: row;
-  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 20rpx;
+  justify-content: space-between;
 }
 
 .card-normal.active {
@@ -368,9 +335,10 @@ function select(index: number) {
 }
 
 .card-normal {
-  padding: 24rpx;
+  padding: 24rpx 0;
   margin: 0;
-  flex: 1;
+  flex-basis: 30%;
+  /* 每行 3 个 */
   background-image: linear-gradient(90deg, #31436f 0%, #24345f 100%);
   border-radius: 16rpx;
 }
