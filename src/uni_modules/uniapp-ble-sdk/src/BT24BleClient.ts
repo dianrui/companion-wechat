@@ -453,6 +453,32 @@ export class BT24BleClient {
     return this.send('wifi.connect', { ssid, password }, 180000);  // 3分钟超时
   }
 
+  /**
+   * 检查固件更新
+   *
+   * @param forceRefresh 是否强制刷新（跳过缓存）
+   * @returns 更新信息
+   */
+  async checkOta(forceRefresh?: boolean): Promise<{
+    hasUpdate: boolean;
+    latestVersion?: number;
+    versionName?: string;
+    updateSize?: number;
+    releaseDate?: number;
+    currentVersion: { name: string; code: number };
+  }> {
+    return this.send('ota.check', { forceRefresh: forceRefresh || false });
+  }
+
+  /**
+   * 开始固件更新
+   *
+   * @returns 更新状态
+   */
+  async startOta(): Promise<{ status: string }> {
+    return this.send('ota.start', {});
+  }
+
   // ============================================================================
   // 事件监听
   // ============================================================================

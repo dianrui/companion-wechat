@@ -110,3 +110,40 @@ export class BleError extends Error {
     return this.type === BleErrorType.REQUEST_FAILED;
   }
 }
+
+/**
+ * OTA 检查响应
+ */
+export interface OtaCheckResponse {
+  /** 是否有更新 */
+  hasUpdate: boolean;
+  /** 最新版本号 */
+  latestVersion?: number;
+  /** 版本名称 */
+  versionName?: string;
+  /** 更新大小（字节） */
+  updateSize?: number;
+  /** 发布日期（时间戳） */
+  releaseDate?: number;
+  /** 当前版本信息 */
+  currentVersion: {
+    /** 版本名称 */
+    name: string;
+    /** 版本号 */
+    code: number;
+  };
+}
+
+/**
+ * OTA 进度事件
+ */
+export interface OtaProgressEvent {
+  /** 阶段: checking | downloading | installing | complete | error */
+  phase: 'checking' | 'downloading' | 'installing' | 'complete' | 'error';
+  /** 进度: 0-100 */
+  progress: number;
+  /** 状态消息 */
+  message: string;
+  /** 错误信息（仅 error 阶段） */
+  error?: string;
+}

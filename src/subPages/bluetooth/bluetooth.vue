@@ -56,6 +56,11 @@ const networkStatusViewState = ref<{
   reject: (e: any) => void;
 } | null>(null);
 
+// OTA update popup state.
+const showOtaPopup = ref(false);
+const otaCheckLoading = ref(false);
+const otaStarting = ref(false);
+
 function isBusyFor(
   deviceId: string,
   action?: "wifi" | "bind" | "volume" | "netStatus",
@@ -230,6 +235,7 @@ const opsActions = computed(() => {
   }
 
   actions.push({ name: "调整音量", disabled: disabledAll, action: "volume" });
+  actions.push({ name: "检查更新", disabled: disabledAll, action: "ota" });
   return actions;
 });
 
@@ -284,6 +290,9 @@ async function handleOpsSelect({ item }: { item: any; index: number }) {
     }
     if (item?.action === "volume") {
       await handleClickAdjustVolume(device);
+    }
+    if (item?.action === "ota") {
+      await handleClickCheckOta(device);
     }
   } finally {
     opsSelecting.value = false;
@@ -883,6 +892,58 @@ async function handleClickAdjustVolume(item: any) {
     },
   );
 }
+
+function formatFileSize(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return "-";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function handleClickCheckOta(item: any) {
+  if (!bleStore.connected || bleStore.connectedDevice?.deviceId !== item.deviceId) {
+    try {
+      await ensureBleConnected(item);
+    } catch (e: any) {
+      globalToast.error({ msg: e?.message || "连接失败" });
+      return;
+    }
+  }
+
+  showOtaPopup.value = true;
+  otaCheckLoading.value = true;
+
+  try {
+    await bleStore.checkOta(true);
+  } catch (e: any) {
+    globalToast.error({ msg: e?.message || "检查更新失败" });
+    showOtaPopup.value = false;
+  } finally {
+    otaCheckLoading.value = false;
+  }
+}
+
+async function handleStartOta() {
+  if (otaStarting.value || bleStore.otaUpdating) return;
+
+  try {
+    otaStarting.value = true;
+    await bleStore.startOta();
+    globalToast.success({ msg: "开始更新" });
+  } catch (e: any) {
+    globalToast.error({ msg: e?.message || "启动更新失败" });
+  } finally {
+    otaStarting.value = false;
+  }
+}
+
+function closeOtaPopup() {
+  if (bleStore.otaUpdating) {
+    globalToast.warning({ msg: "更新进行中，请勿关闭" });
+    return;
+  }
+  showOtaPopup.value = false;
+}
 </script>
 
 <template>
@@ -1140,6 +1201,111 @@ async function handleClickAdjustVolume(item: any) {
       <view style="margin-top: 20rpx">
         <wd-button block type="info" @click="handleWifiCancel">
           取消
+        </wd-button>
+      </view>
+    </view>
+  </wd-popup>
+
+  <wd-popup
+    v-model="showOtaPopup"
+    :close-on-click-modal="false"
+    @close="closeOtaPopup"
+  >
+    <view style="padding: 24rpx; width: 650rpx">
+      <view style="font-size: 32rpx; font-weight: 600; margin-bottom: 16rpx">
+        固件更新
+      </view>
+
+      <!-- 检查中 -->
+      <view v-if="otaCheckLoading" style="padding: 40rpx 0; text-align: center">
+        <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">
+          检查更新中...
+        </text>
+      </view>
+
+      <!-- 更新信息 -->
+      <view v-else-if="bleStore.otaInfo" style="padding: 20rpx 0">
+        <view style="margin-bottom: 20rpx">
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">
+            当前版本：
+          </text>
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.9)">
+            {{ bleStore.otaInfo.currentVersion.name }} ({{ bleStore.otaInfo.currentVersion.code }})
+          </text>
+        </view>
+
+        <view v-if="bleStore.otaInfo.hasUpdate" style="margin-bottom: 20rpx">
+          <view style="margin-bottom: 12rpx">
+            <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">
+              最新版本：
+            </text>
+            <text style="font-size: 28rpx; color: #4a7dff; font-weight: 600">
+              {{ bleStore.otaInfo.versionName }} ({{ bleStore.otaInfo.latestVersion }})
+            </text>
+          </view>
+          <view style="margin-bottom: 12rpx">
+            <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">
+              更新大小：
+            </text>
+            <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.9)">
+              {{ formatFileSize(bleStore.otaInfo.updateSize) }}
+            </text>
+          </view>
+        </view>
+
+        <view v-else style="padding: 20rpx 0; text-align: center">
+          <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">
+            当前已是最新版本
+          </text>
+        </view>
+
+        <!-- 更新进度 -->
+        <view v-if="bleStore.otaProgress" style="margin-top: 20rpx">
+          <view style="margin-bottom: 12rpx">
+            <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.9)">
+              {{ bleStore.otaProgress.message }}
+            </text>
+          </view>
+          <view style="margin-bottom: 12rpx">
+            <progress
+              :percent="bleStore.otaProgress.progress"
+              :active="bleStore.otaProgress.phase === 'downloading' || bleStore.otaProgress.phase === 'installing'"
+              activeColor="#4a7dff"
+              backgroundColor="rgba(0,0,0,0.12)"
+              stroke-width="8"
+            />
+          </view>
+          <view style="text-align: center">
+            <text style="font-size: 24rpx; color: rgba(0, 0, 0, 0.6)">
+              {{ bleStore.otaProgress.progress }}%
+            </text>
+          </view>
+          <view v-if="bleStore.otaProgress.error" style="margin-top: 12rpx">
+            <text style="font-size: 24rpx; color: #ff4444">
+              错误：{{ bleStore.otaProgress.error }}
+            </text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 按钮 -->
+      <view style="margin-top: 20rpx; display: flex; gap: 12rpx">
+        <wd-button
+          v-if="!bleStore.otaUpdating"
+          block
+          type="info"
+          @click="closeOtaPopup"
+        >
+          关闭
+        </wd-button>
+        <wd-button
+          v-if="bleStore.otaInfo?.hasUpdate && !bleStore.otaUpdating && !bleStore.otaProgress"
+          block
+          type="primary"
+          :disabled="otaStarting"
+          @click="handleStartOta"
+        >
+          {{ otaStarting ? "启动中..." : "开始更新" }}
         </wd-button>
       </view>
     </view>

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { BleError, BleErrorType, BT24BleClient } from '@/uni_modules/uniapp-ble-sdk'
+import { BleError, BleErrorType, BT24BleClient, type OtaCheckResponse, type OtaProgressEvent } from '@/uni_modules/uniapp-ble-sdk'
 // 1,扫描蓝牙设备;
 // 2,判断是否有已绑定的设备,和小程序已绑定,
 // 3,用户点击,连接设备
@@ -41,6 +41,16 @@ export const useBleStore = defineStore('ble', () => {
   })
   client.onEvent((event, data) => {
     console.log('事件数据:', data)
+
+    // 监听 OTA 进度事件
+    if (event === 'ota.progress') {
+      otaProgress.value = data as OtaProgressEvent
+
+      // 更新完成或错误时，标记不再更新中
+      if (data.phase === 'complete' || data.phase === 'error') {
+        otaUpdating.value = false
+      }
+    }
   })
 
   // 监听错误
@@ -69,6 +79,48 @@ export const useBleStore = defineStore('ble', () => {
     ssid?: string
     ip?: string
   } | null>(null)
+
+  // ===============================
+  // OTA 更新
+  // ===============================
+  const otaInfo = ref<OtaCheckResponse | null>(null)
+  const otaProgress = ref<OtaProgressEvent | null>(null)
+  const otaUpdating = ref(false)
+
+  async function checkOta(forceRefresh = false) {
+    try {
+      const res = await client.checkOta(forceRefresh)
+      otaInfo.value = res
+      return res
+    }
+    catch (e: any) {
+      console.error('检查更新失败:', e)
+      throw e
+    }
+  }
+
+  async function startOta() {
+    try {
+      otaUpdating.value = true
+      otaProgress.value = null
+      const res = await client.startOta()
+
+      if (res.status === 'no_update') {
+        otaUpdating.value = false
+        throw new Error('没有可用更新')
+      }
+      else if (res.status === 'already_updating') {
+        throw new Error('已有更新在执行中')
+      }
+
+      return res
+    }
+    catch (e: any) {
+      otaUpdating.value = false
+      console.error('启动更新失败:', e)
+      throw e
+    }
+  }
 
   async function refreshNetworkStatus() {
     const res = await client.getNetworkStatus()
@@ -258,6 +310,10 @@ export const useBleStore = defineStore('ble', () => {
     provisionStatus,
     provisionError,
 
+    otaInfo,
+    otaProgress,
+    otaUpdating,
+
     scan,
     clearScanResults,
     connect,
@@ -267,6 +323,9 @@ export const useBleStore = defineStore('ble', () => {
     provisionWifi,
     hasNetwork,
     refreshNetworkStatus,
-    currentNetworkStatus
+    currentNetworkStatus,
+
+    checkOta,
+    startOta,
   }
 })
