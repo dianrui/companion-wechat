@@ -54,6 +54,9 @@ export const useBleStore = defineStore('ble', () => {
       // 安装阶段进度 >= 90% 时，认为升级完成（设备即将重启，不会再有后续事件）
       if (data.phase === 'installing' && data.progress >= 90) {
         otaUpdating.value = false
+
+        // 主动断开 BLE 连接，让 BT24 退出透传模式，否则新应用启动后 AT 探测会失败
+        disconnect().catch(() => {})
       }
     }
   })
