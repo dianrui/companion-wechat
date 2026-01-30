@@ -19,6 +19,7 @@ export default {
   'miniAppDeviceController.setDevicePtsVoice': ['PUT', '/v1/miniapp/devices/{deviceId}/pts-voice'],
   'miniAppDeviceController.setDevicePtsRole': ['PUT', '/v1/miniapp/devices/{deviceId}/pts-role'],
   'miniAppDeviceController.setDevicePtsRoleName': ['PUT', '/v1/miniapp/devices/{deviceId}/pts-role-name'],
+  'miniAppDeviceController.setDeviceVolume': ['PUT', '/v1/miniapp/devices/{deviceId}/volume'],
   'storageAdminController.getWatchConfig': ['GET', '/v1/admin/storage/watch-configs/{id}'],
   'storageAdminController.updateWatchConfig': ['PUT', '/v1/admin/storage/watch-configs/{id}'],
   'storageAdminController.deleteWatchConfig': ['DELETE', '/v1/admin/storage/watch-configs/{id}'],

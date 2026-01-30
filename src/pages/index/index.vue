@@ -47,6 +47,33 @@ onShow(() => {
     send()
   }
 })
+
+const refreshing = ref(false)
+
+async function refreshDevices() {
+  if (!userStore.isAuthenticated) {
+    globalToast.error('请先登录')
+    return
+  }
+
+  if (refreshing.value) {
+    return
+  }
+
+  refreshing.value = true
+  try {
+    await send()
+    globalToast.success('刷新成功')
+  }
+  catch (error: any) {
+    console.error('刷新设备失败:', error)
+    globalToast.error('刷新失败')
+  }
+  finally {
+    refreshing.value = false
+  }
+}
+
 function isOnline(lastOnlineAt?: string | number): boolean {
   const lastMs = parseLastOnlineAtToMs(lastOnlineAt ?? null)
   if (lastMs == null)
@@ -65,13 +92,14 @@ const uiDevices = computed<any[]>(() => {
   return [
     {
       deviceSn: 'DEMO-0001',
-      ptsRoleNameAlias: '演示设备，仅供体验',
+      ptsRoleNameAlias: null,
       ptsRoleName: '星雅',
       modelName: '演示设备',
       updatedAt: 0,
       deviceInfo: {
         volume: { percent: 35 },
         battery: { percent: 80 },
+        bluetooth: { name: 'DemoBot' },
       },
       isDemo: true,
     },
@@ -80,6 +108,18 @@ const uiDevices = computed<any[]>(() => {
 const selectedDevice = computed(() => {
   return uiDevices.value[selectedDeviceIndex.value] || null
 })
+
+// 设备显示名称：蓝牙名称(角色名称)
+const deviceDisplayName = computed(() => {
+  const device = selectedDevice.value
+  if (!device) return '未知设备'
+
+  const bluetoothName = device.deviceInfo?.bluetooth?.name || device.deviceSn || '未命名设备'
+  const roleName = device.ptsRoleNameAlias || device.ptsRoleName || '默认'
+
+  return `${bluetoothName}(${roleName})`
+})
+
 const sliderVolume = ref(35)
 // watch(
 //   () => selectedDevice.value?.deviceInfo?.volume?.percent,
@@ -203,15 +243,84 @@ watch(
   },
   { deep: true },
 )
+const updatingVolume = ref(false)
+
 function setVolume() {
+  console.log('[setVolume] 开始调用')
+  console.log('[setVolume] isAuthenticated:', userStore.isAuthenticated)
+  console.log('[setVolume] selectedDevice:', selectedDevice.value)
+
+  if (!userStore.isAuthenticated) {
+    globalToast.error('请先登录')
+    return
+  }
+
+  const device = selectedDevice.value
+  console.log('[setVolume] device:', device)
+  console.log('[setVolume] device?.deviceId:', device?.deviceId)
+
+  if (!device) {
+    globalToast.error('暂无设备')
+    return
+  }
+
+  if (!device.deviceId) {
+    globalToast.error('设备信息不完整，请刷新页面')
+    return
+  }
+
+  // 初始化滑块值为当前设备音量
+  sliderVolume.value = device?.deviceInfo?.volume?.percent ?? 35
+
   volumeMessage
     .confirm({
       title: '音量调节',
     })
-    .then(() => {
+    .then(async () => {
+      console.log('[setVolume] 用户点击确认')
+      console.log('[setVolume] device at confirm:', device)
+      console.log('[setVolume] device.deviceId at confirm:', device.deviceId)
+
+      // 用户确认，调用 API 更新音量
+      if (updatingVolume.value) {
+        return
+      }
+
+      updatingVolume.value = true
+      try {
+        await Apis.miniAppDeviceController.setDeviceVolume({
+          pathParams: {
+            deviceId: device.deviceId,
+          },
+          data: { volume: sliderVolume.value },
+        })
+
+        // 立即更新本地设备对象的音量显示（乐观更新）
+        // 需要更新 myDevicesResponse 中的数据以触发响应式更新
+        if (myDevicesResponse.value?.devices) {
+          const deviceIndex = myDevicesResponse.value.devices.findIndex(
+            d => d.deviceId === device.deviceId
+          )
+          if (deviceIndex !== -1) {
+            const targetDevice = myDevicesResponse.value.devices[deviceIndex]
+            if (targetDevice.deviceInfo && targetDevice.deviceInfo.volume) {
+              targetDevice.deviceInfo.volume.percent = sliderVolume.value
+            }
+          }
+        }
+
+        globalToast.success('音量调节成功')
+      }
+      catch (error: any) {
+        console.error('[setVolume] API 调用失败:', error)
+        globalToast.error(error?.message || '音量调节失败')
+      }
+      finally {
+        updatingVolume.value = false
+      }
     })
     .catch((error) => {
-      console.log(error)
+      console.log('[setVolume] 用户取消音量调节', error)
     })
 }
 function handleVolumeSliderChanging(e: any) {
@@ -254,7 +363,7 @@ function clampVolume(volume: number) {
 
     <wd-gap />
     <wd-gap />
-    <view style="width: 90%; display: flex; justify-content: flex-start; gap: 12px">
+    <view style="width: 90%; display: flex; justify-content: flex-start; align-items: center; gap: 12px">
       <image
         v-for="(item, index) in uiDevices" :key="index" :src="index === selectedDeviceIndex
           ? '/static/avatar-connected.png'
@@ -265,6 +374,18 @@ function clampVolume(volume: number) {
         src="@/static/avatar-add.png" mode="aspectFit" style="width: 60px; height: 60px"
         @click="navigateTo('bluetooth')"
       />
+      <view style="flex: 1;" />
+      <view
+        v-if="userStore.isAuthenticated"
+        class="refresh-button"
+        :class="{ 'rotating': refreshing }"
+        @click="refreshDevices"
+      >
+        <view class="refresh-icon">
+          <view class="arrow arrow-1" />
+          <view class="arrow arrow-2" />
+        </view>
+      </view>
     </view>
     <wd-gap />
     <wd-gap />
@@ -296,10 +417,9 @@ function clampVolume(volume: number) {
               "
             >
               <wd-text
-                :text="selectedDevice?.ptsRoleNameAlias
-                  || selectedDevice?.ptsRoleName
-                  || '默认'
-                " size="large" custom-style="color:white"
+                :text="deviceDisplayName"
+                size="large"
+                custom-style="color:white"
               />
               <wd-button
                 v-if="userStore.isAuthenticated" size="small"
@@ -348,9 +468,18 @@ function clampVolume(volume: number) {
             "
           >
             <wd-text text="当前音量" size="small" custom-style="color:white" />
-            <text style="color: white; font-size: 26px">
-              {{ selectedDevice?.deviceInfo?.volume?.percent || 0 }}%
-            </text>
+            <view style="display: flex; align-items: center; gap: 12rpx;">
+              <text style="color: white; font-size: 26px">
+                {{ selectedDevice?.deviceInfo?.volume?.percent || 0 }}%
+              </text>
+              <image
+                v-if="userStore.isAuthenticated && selectedDevice?.deviceId"
+                src="@/static/icon-edit.png"
+                mode="aspectFit"
+                style="width: 48rpx; height: 48rpx; opacity: 0.9; cursor: pointer;"
+                @click.stop="setVolume()"
+              />
+            </view>
           </view>
         </wd-col>
       </wd-row>
@@ -464,6 +593,96 @@ function clampVolume(volume: number) {
   object-fit: cover;
   /* H5 填充 */
   border-radius: 12px;
+}
+
+/* 刷新按钮 */
+.refresh-button {
+  width: 48rpx;
+  height: 48rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.15);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.refresh-button:active {
+  transform: scale(0.95);
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.refresh-icon {
+  width: 24rpx;
+  height: 24rpx;
+  position: relative;
+}
+
+.arrow {
+  position: absolute;
+  width: 12rpx;
+  height: 12rpx;
+  border: 2rpx solid white;
+  border-radius: 50%;
+}
+
+.arrow-1 {
+  top: 0;
+  left: 0;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  transform: rotate(-45deg);
+}
+
+.arrow-1::after {
+  content: '';
+  position: absolute;
+  top: -2rpx;
+  left: 6rpx;
+  width: 0;
+  height: 0;
+  border-left: 4rpx solid transparent;
+  border-right: 4rpx solid transparent;
+  border-bottom: 6rpx solid white;
+  transform: rotate(45deg);
+}
+
+.arrow-2 {
+  bottom: 0;
+  right: 0;
+  border-left-color: transparent;
+  border-top-color: transparent;
+  transform: rotate(-45deg);
+}
+
+.arrow-2::after {
+  content: '';
+  position: absolute;
+  bottom: -2rpx;
+  right: 6rpx;
+  width: 0;
+  height: 0;
+  border-left: 4rpx solid transparent;
+  border-right: 4rpx solid transparent;
+  border-top: 6rpx solid white;
+  transform: rotate(45deg);
+}
+
+/* 刷新图标旋转动画 */
+.rotating {
+  animation: rotate 1s linear infinite;
+}
+
+@keyframes rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .page-bg {
