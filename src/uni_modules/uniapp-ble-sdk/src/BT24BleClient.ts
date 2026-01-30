@@ -479,6 +479,18 @@ export class BT24BleClient {
     return this.send('ota.start', {});
   }
 
+  /**
+   * 设置蓝牙名称
+   *
+   * 注意：调用后需要主动断开连接，等待设备重启后重新扫描
+   *
+   * @param name 新的蓝牙名称（仅支持英文字母和数字，最多20字符）
+   * @returns { status: "renaming" }
+   */
+  async setBluetoothName(name: string): Promise<{ status: string }> {
+    return this.send('device.bluetooth.rename', { name }, 10000);
+  }
+
   // ============================================================================
   // 事件监听
   // ============================================================================

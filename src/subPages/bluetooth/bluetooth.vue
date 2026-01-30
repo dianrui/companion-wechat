@@ -390,6 +390,7 @@ const opsActions = computed(() => {
 
   actions.push({ name: "调整音量", disabled: disabledAll, action: "volume" });
   actions.push({ name: "检查更新", disabled: disabledAll, action: "ota" });
+  actions.push({ name: "修改蓝牙名称", disabled: disabledAll, action: "rename" });
   return actions;
 });
 
@@ -447,6 +448,9 @@ async function handleOpsSelect({ item }: { item: any; index: number }) {
     }
     if (item?.action === "ota") {
       await handleClickCheckOta(device);
+    }
+    if (item?.action === "rename") {
+      await handleClickRenameBluetooth(device);
     }
   } finally {
     opsSelecting.value = false;
@@ -1078,6 +1082,110 @@ function closeOtaPopup() {
     return;
   }
   showOtaPopup.value = false;
+}
+
+// ============================================================================
+// 蓝牙名称修改
+// ============================================================================
+
+/**
+ * 验证蓝牙名称
+ */
+function validateBluetoothName(name: string): { valid: boolean; error?: string } {
+  if (!name?.trim()) return { valid: false, error: "名称不能为空" };
+  const trimmed = name.trim();
+  if (trimmed.length > 20) {
+    return { valid: false, error: "名称过长（最大20字符）" };
+  }
+  if (!/^[a-zA-Z0-9]+$/.test(trimmed)) {
+    return { valid: false, error: "名称只能包含英文字母和数字" };
+  }
+  return { valid: true };
+}
+
+/**
+ * 处理修改蓝牙名称
+ */
+async function handleClickRenameBluetooth(item: any) {
+  // 1. 确保已连接
+  if (!bleStore.connected || bleStore.connectedDevice?.deviceId !== item.deviceId) {
+    try {
+      await ensureBleConnected(item);
+    } catch (e: any) {
+      globalToast.error({ msg: e?.message || "连接失败" });
+      return;
+    }
+  }
+
+  // 2. 弹出输入框获取新名称
+  let newName: string;
+  try {
+    newName = await new Promise<string>((resolve, reject) => {
+      globalMessage.prompt({
+        title: "修改蓝牙名称",
+        msg: "请输入新的蓝牙名称（仅支持英文和数字，最多20字符）",
+        inputValue: item.name || "",
+        inputPlaceholder: "例如: PanBot001",
+        confirmButtonText: "确定",
+        cancelButtonText: "取消",
+        success: (res) => {
+          if (res.action === "confirm") {
+            resolve(res.value || "");
+          } else {
+            reject(new FlowCancelled());
+          }
+        },
+        fail: () => reject(new FlowCancelled()),
+      });
+    });
+  } catch (e) {
+    if (e instanceof FlowCancelled) return;
+    throw e;
+  }
+
+  // 3. 前端验证
+  const validation = validateBluetoothName(newName);
+  if (!validation.valid) {
+    globalToast.error({ msg: validation.error || "名称无效" });
+    return;
+  }
+
+  // 4. 发送命令
+  try {
+    globalLoading.loading("正在修改名称...");
+    await bleStore.client.setBluetoothName(newName.trim());
+  } catch (e: any) {
+    globalLoading.close();
+    globalToast.error({ msg: e?.message || "修改失败" });
+    return;
+  }
+
+  // 5. 主动断开连接（关键：触发 Bot 执行重命名）
+  try {
+    await bleStore.disconnect();
+  } catch {}
+
+  // 6. 等待设备重启
+  globalLoading.loading("设备正在重启...");
+  await new Promise(resolve => setTimeout(resolve, 3000));
+
+  // 7. 重新扫描
+  globalLoading.loading("重新搜索设备...");
+  try {
+    await bleStore.scan();
+    globalLoading.close();
+
+    // 8. 检查是否找到新名称的设备
+    const found = bleStore.devices.some(d => d.name === newName.trim());
+    if (found) {
+      globalToast.success({ msg: `蓝牙名称已修改为 ${newName.trim()}` });
+    } else {
+      globalToast.warning({ msg: "名称已修改，请手动刷新设备列表" });
+    }
+  } catch (e: any) {
+    globalLoading.close();
+    globalToast.warning({ msg: "设备正在重启，请稍后手动刷新" });
+  }
 }
 </script>
 
