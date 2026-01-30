@@ -355,7 +355,7 @@ setDevicePtsRoleError((res) => {
 });
 setDevicePtsRoleSuccess((res) => {
   selectedRoleIndex.value = tempRoleIndex.value;
-  globalToast.show("设置角色成功");
+  globalToast.success("设置角色成功");
 });
 const { send: setDevicePtsVoice } = useRequest(
   (config: {
@@ -479,6 +479,8 @@ function bindPtsRole(item: RoleItemDTO, index: number) {
       .catch((error) => {
         console.log(error);
       });
+  } else {
+    globalToast.success("设置角色成功");
   }
 }
 const tagList = computed(() =>
