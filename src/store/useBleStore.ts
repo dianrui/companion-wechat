@@ -50,6 +50,11 @@ export const useBleStore = defineStore('ble', () => {
       if (data.phase === 'complete' || data.phase === 'error') {
         otaUpdating.value = false
       }
+
+      // 安装阶段进度 >= 90% 时，认为升级完成（设备即将重启，不会再有后续事件）
+      if (data.phase === 'installing' && data.progress >= 90) {
+        otaUpdating.value = false
+      }
     }
   })
 
@@ -89,6 +94,9 @@ export const useBleStore = defineStore('ble', () => {
 
   async function checkOta(forceRefresh = false) {
     try {
+      // 清空上次的进度缓存
+      otaProgress.value = null
+
       const res = await client.checkOta(forceRefresh)
       otaInfo.value = res
       return res

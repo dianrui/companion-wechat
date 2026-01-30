@@ -1432,14 +1432,25 @@ function closeOtaPopup() {
 
       <!-- 按钮 -->
       <view style="margin-top: 20rpx; display: flex; gap: 12rpx">
+        <!-- 升级完成后的确定按钮 -->
         <wd-button
-          v-if="!bleStore.otaUpdating"
+          v-if="!bleStore.otaUpdating && bleStore.otaProgress && bleStore.otaProgress.phase === 'installing' && bleStore.otaProgress.progress >= 90"
+          block
+          type="success"
+          @click="closeOtaPopup"
+        >
+          确定
+        </wd-button>
+        <!-- 普通关闭按钮 -->
+        <wd-button
+          v-else-if="!bleStore.otaUpdating"
           block
           type="info"
           @click="closeOtaPopup"
         >
           关闭
         </wd-button>
+        <!-- 开始更新按钮 -->
         <wd-button
           v-if="bleStore.otaInfo?.hasUpdate && !bleStore.otaUpdating && !bleStore.otaProgress"
           block
