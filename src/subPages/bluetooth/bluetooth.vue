@@ -1393,6 +1393,17 @@ function closeOtaPopup() {
               {{ formatFileSize(bleStore.otaInfo.updateSize) }}
             </text>
           </view>
+          <view style="margin-bottom: 12rpx;display: flex;flex-direction: column;">
+            <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.6)">
+              升级须知：
+            </text>
+            <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.9)">
+              1. 升级过程中请保持电池电量或插入充电器
+            </text>
+            <text style="font-size: 28rpx; color: rgba(0, 0, 0, 0.9)">
+              2. 升级过程中请不要强行关机
+            </text>
+          </view>
         </view>
 
         <view v-else style="padding: 20rpx 0; text-align: center">
