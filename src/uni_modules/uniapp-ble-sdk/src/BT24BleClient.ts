@@ -682,8 +682,8 @@ export class BT24BleClient {
       }
     } else if (message.type === MessageType.EVENT) {
       // 事件消息
-      this.log(`收到事件: ${message.event}`);
-      this.onEventCallback?.(message.event, message.data);
+      this.log(`收到事件: ${message.cmd}`);
+      this.onEventCallback?.(message.cmd, message.data);
     }
   }
 
